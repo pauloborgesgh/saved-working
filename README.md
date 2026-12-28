@@ -153,7 +153,7 @@ layouts import ~/trabalho.layout.json
 
 ## 🎮 Interface TUI
 
-Quando você executa `layouts` sem argumentos, abre uma interface interativa com cores por monitor, badges coloridos por estado e **animação de progresso** durante a restauração (spinner + etapa atual):
+Quando você executa `layouts` sem argumentos, abre uma interface interativa animada: título com gradiente que flui, linha divisória com "cometa" deslizante, seleção pulsante, relógio no cabeçalho, cores por monitor (256 cores quando o terminal suporta) e **animação de progresso** durante a restauração (spinner + etapa atual + barra `████░░`):
 
 | Tecla | Ação |
 |-------|------|

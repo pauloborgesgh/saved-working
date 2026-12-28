@@ -16,7 +16,7 @@ from layout_saver.autostart import (
 )
 from layout_saver.bridge import BridgeError, MonitorInfo, match_monitor_for_rect, try_enable_extension
 from layout_saver.doctor import run_checks
-from layout_saver.mapview import monitors_from_layout, render_map
+from layout_saver.mapview import monitors_from_layout, render_map, render_map_cells
 from layout_saver.notify import send_notification
 from layout_saver.restore import (
     RestoreReport,
@@ -280,6 +280,29 @@ class TestMapView(unittest.TestCase):
         lines = render_map([], [{"app_name": "X"}], cols=40, rows=10)
         self.assertIn("nenhum monitor", "\n".join(lines))
 
+    def test_render_map_cells_tags_match_render_map(self) -> None:
+        windows = [
+            {"app_name": "Firefox", "x": 100, "y": 100, "width": 800, "height": 600,
+             "monitor_connector": "eDP-1"},
+        ]
+        cells = render_map_cells(self.monitors, windows, cols=80, rows=24)
+        plain = ["".join(ch for ch, _ in row) for row in cells]
+        self.assertEqual(plain, render_map(self.monitors, windows, cols=80, rows=24))
+        tags = {tag for row in cells for _, tag in row if tag}
+        self.assertTrue(any(t.startswith("mon:") for t in tags))
+        self.assertTrue(any(t.startswith("win:") for t in tags))
+        self.assertTrue(any(t.startswith("mlbl:") or t.startswith("wlbl:") for t in tags))
+
+    def test_window_connector_falls_back_to_geometry(self) -> None:
+        # Janela sem monitor_connector: centro dentro do HDMI-1 (x>=1920).
+        cells = render_map_cells(
+            self.monitors,
+            [{"app_name": "Ext", "x": 2000, "y": 50, "width": 400, "height": 300}],
+            cols=80, rows=24,
+        )
+        win_tags = {tag for row in cells for _, tag in row if tag.startswith("win:")}
+        self.assertIn("win:HDMI-1", win_tags)
+
 
 class TestExportImport(unittest.TestCase):
     def _seed(self, path: Path) -> None:
@@ -363,6 +386,35 @@ class TestCloseOthers(unittest.TestCase):
         self.assertEqual(report.closed, ["Extra"])
         self.assertEqual(report.repositioned, ["AppA"])
         self.assertEqual(report.failed, [])
+
+    def test_on_step_reports_monotonic_progress(self) -> None:
+        from layout_saver import restore as restore_mod
+
+        mon = MonitorInfo(0, "eDP-1", "Tela", 0, 0, 1920, 1080, 1.0, True)
+        layout = {
+            "windows": [
+                {"app_name": "A", "app_id": "a.d", "wm_class": "a", "title": "",
+                 "command": ["a"], "workspace": 0, "width": 100, "height": 100,
+                 "rel_x": 0, "rel_y": 0},
+                {"app_name": "B", "app_id": "b.d", "wm_class": "b", "title": "",
+                 "command": [], "workspace": 0, "width": 100, "height": 100,
+                 "rel_x": 0, "rel_y": 0},
+            ]
+        }
+        live = [
+            {"id": 1, "app_id": "a.d", "app_name": "A", "pid": 1,
+             "x": 0, "y": 0, "width": 100, "height": 100, "workspace": 0},
+        ]
+        steps: list[tuple[int, int]] = []
+        with patch("layout_saver.bridge.list_monitors", return_value=[mon]), \
+             patch("layout_saver.bridge.list_windows", return_value=live), \
+             patch("layout_saver.bridge.place_window", return_value=True):
+            restore_mod.restore_layout(
+                layout, wait_timeout=0.1, on_step=lambda d, t: steps.append((d, t))
+            )
+        self.assertTrue(steps)
+        self.assertEqual(steps[-1], (2, 2))
+        self.assertEqual([d for d, _ in steps], sorted(d for d, _ in steps))
 
 
 class TestBestLayoutMatch(unittest.TestCase):

@@ -13,6 +13,11 @@ from . import bridge, mapview, notify, restore, store
 from .apps import DesktopIndex, format_command, get_ancestor_pids, is_self_terminal_window
 from .bridge import BridgeError, MonitorInfo
 
+# Paletas para_terminais com 256 cores; fallback usa os pares básicos.
+_TITLE_GRADIENT_256 = (51, 45, 39, 63, 99, 117, 141, 177, 201, 203, 208, 214, 226, 190)
+_MONITOR_256 = (51, 201, 118, 208, 141, 226, 87)
+_TITLE_FALLBACK_PAIRS = (1, 6, 4, 3, 7, 8, 2)
+
 
 def _trunc(text: str, width: int) -> str:
     if width <= 0:
@@ -98,9 +103,13 @@ class LayoutTUI:
                     idx = i
                     break
         if idx >= 0:
-            return self._MONITOR_PALETTE[idx % len(self._MONITOR_PALETTE)]
-        seed = connector or label or "?"
-        return self._MONITOR_PALETTE[sum(ord(c) for c in seed) % len(self._MONITOR_PALETTE)]
+            pos = idx
+        else:
+            seed = connector or label or "?"
+            pos = sum(ord(c) for c in seed)
+        if self._monitor_pairs:
+            return self._monitor_pairs[pos % len(self._monitor_pairs)]
+        return self._MONITOR_PALETTE[pos % len(self._MONITOR_PALETTE)]
 
     def _badge_tokens(self, w: dict[str, Any]) -> list[tuple[str, int]]:
         """Badges de estado com cor própria: FULL verde, MAX amarelo, MIN vermelho, WS cyan."""
@@ -129,16 +138,42 @@ class LayoutTUI:
     def _init_colors(self) -> None:
         curses.curs_set(0)
         curses.use_default_colors()
-        if curses.has_colors():
-            curses.start_color()
-            curses.init_pair(1, curses.COLOR_CYAN, -1)     # título / destaque
-            curses.init_pair(2, curses.COLOR_GREEN, -1)    # ativo / ok
-            curses.init_pair(3, curses.COLOR_RED, -1)      # erro / inativo
-            curses.init_pair(4, curses.COLOR_YELLOW, -1)   # aviso / badges
-            curses.init_pair(5, curses.COLOR_BLACK, curses.COLOR_CYAN)  # seleção
-            curses.init_pair(6, curses.COLOR_MAGENTA, -1)  # monitor header
-            curses.init_pair(7, curses.COLOR_BLUE, -1)     # monitor extra
-            curses.init_pair(8, curses.COLOR_WHITE, -1)    # monitor extra
+        self._rich = False
+        self._title_pairs: list[int] = []
+        self._monitor_pairs: list[int] = []
+        if not curses.has_colors():
+            return
+        curses.start_color()
+        curses.init_pair(1, curses.COLOR_CYAN, -1)     # título / destaque
+        curses.init_pair(2, curses.COLOR_GREEN, -1)    # ativo / ok
+        curses.init_pair(3, curses.COLOR_RED, -1)      # erro / inativo
+        curses.init_pair(4, curses.COLOR_YELLOW, -1)   # aviso / badges
+        curses.init_pair(5, curses.COLOR_BLACK, curses.COLOR_CYAN)  # seleção
+        curses.init_pair(6, curses.COLOR_MAGENTA, -1)  # monitor header
+        curses.init_pair(7, curses.COLOR_BLUE, -1)     # monitor extra
+        curses.init_pair(8, curses.COLOR_WHITE, -1)    # monitor extra
+        max_pair = curses.COLOR_PAIRS - 1
+
+        # Par 9: seleção alternativa para o efeito de pulso.
+        if max_pair >= 9:
+            curses.init_pair(9, curses.COLOR_BLACK, curses.COLOR_YELLOW)
+
+        self._rich = curses.COLORS >= 256
+        if self._rich:
+            for i, col in enumerate(_TITLE_GRADIENT_256):
+                pid = 10 + i
+                if pid > max_pair:
+                    break
+                curses.init_pair(pid, col, -1)
+                self._title_pairs.append(pid)
+            for i, col in enumerate(_MONITOR_256):
+                pid = 30 + i
+                if pid > max_pair:
+                    break
+                curses.init_pair(pid, col, -1)
+                self._monitor_pairs.append(pid)
+        if not self._title_pairs:
+            self._title_pairs = [p for p in _TITLE_FALLBACK_PAIRS if p <= max_pair] or [1]
 
     def _c(self, pair: int, extra: int = 0) -> int:
         if curses.has_colors():
@@ -166,34 +201,85 @@ class LayoutTUI:
         except BridgeError:
             self.monitors = []
 
+    def _anim_tick(self) -> int:
+        """Frame de animação baseado no tempo (~6 fps), independente de input."""
+        return int(time.monotonic() * 6)
+
+    def _draw_title(self, y: int, x: int, text: str) -> int:
+        """Desenha texto com gradiente animado; retorna o próximo x livre."""
+        if not self._title_pairs:
+            _safe_addstr(self.stdscr, y, x, text, len(text), self._c(1, curses.A_BOLD))
+            return x + len(text)
+        tick = self._anim_tick()
+        for i, ch in enumerate(text):
+            pair = self._title_pairs[(i + tick) % len(self._title_pairs)]
+            _safe_addstr(self.stdscr, y, x + i, ch, 1, self._c(pair, curses.A_BOLD))
+        return x + len(text)
+
+    def _draw_separator(self, y: int, w: int, comet: bool = True) -> None:
+        """Linha horizontal com um trecho destacado que desliza (efeito cometa)."""
+        _safe_addstr(self.stdscr, y, 0, "─" * w, w, curses.A_DIM)
+        if not comet or w < 30 or not self._title_pairs:
+            return
+        span = 18
+        tick = self._anim_tick()
+        pos = (tick * 5) % (w + span) - span
+        if 0 <= pos < w:
+            seg_len = min(span, w - pos)
+            pair = self._title_pairs[tick % len(self._title_pairs)]
+            _safe_addstr(self.stdscr, y, pos, "─" * seg_len, seg_len, self._c(pair, curses.A_BOLD))
+
     def _draw_chrome(self) -> tuple[int, int, int, int]:
         self.stdscr.erase()
         h, w = self.stdscr.getmaxyx()
 
         # Cabeçalho
-        _safe_addstr(self.stdscr, 0, 1, "LAYOUT SAVER", w - 2, self._c(1, curses.A_BOLD))
+        nx = self._draw_title(0, 1, "LAYOUT SAVER")
+        clock = time.strftime("%H:%M:%S")
         dot = "● Extensão Ativa" if self.bridge_ok else "● Extensão Inativa"
         dot_color = self._c(2, curses.A_BOLD) if self.bridge_ok else self._c(3, curses.A_BOLD)
-        if w > 35:
+        if self.bridge_ok and self._anim_tick() % 12 < 9:
+            dot_color |= curses.A_BOLD
+        right = f"{clock}   {dot}"
+        rx = max(nx + 2, w - len(right) - 1)
+        if rx + len(right) <= w:
+            _safe_addstr(self.stdscr, 0, rx, clock, len(clock), curses.A_DIM)
+            _safe_addstr(self.stdscr, 0, rx + len(clock) + 3, dot, len(dot), dot_color)
+        elif w > 35:
             _safe_addstr(self.stdscr, 0, max(16, w - len(dot) - 2), dot, len(dot), dot_color)
 
         if self.monitors:
-            mon_summary = "  |  ".join(
-                f"{m.connector}: {m.name} ({m.width}x{m.height})" + (" *" if m.primary else "")
-                for m in self.monitors
-            )
+            parts: list[tuple[str, str]] = []
+            for m in self.monitors:
+                text = f"{m.connector}: {m.name} ({m.width}x{m.height})" + (" *" if m.primary else "")
+                parts.append((text, m.connector or m.name))
+            total = sum(len(t) for t, _ in parts) + 5 * (len(parts) - 1)
+            if total <= w - 2:
+                x = 1
+                for i, (text, conn) in enumerate(parts):
+                    if i:
+                        _safe_addstr(self.stdscr, 1, x, "  |  ", 5, curses.A_DIM)
+                        x += 5
+                    _safe_addstr(
+                        self.stdscr, 1, x, text, len(text),
+                        self._c(self._monitor_pair(conn, text)),
+                    )
+                    x += len(text)
+            else:
+                mon_summary = "  |  ".join(t for t, _ in parts)
+                _safe_addstr(self.stdscr, 1, 1, _trunc(mon_summary, w - 2), w - 2, curses.A_DIM)
         else:
-            mon_summary = "Nenhum monitor detectado via Mutter"
-        _safe_addstr(self.stdscr, 1, 1, _trunc(mon_summary, w - 2), w - 2, curses.A_DIM)
-        _safe_addstr(self.stdscr, 2, 0, "─" * w, w, curses.A_DIM)
+            _safe_addstr(self.stdscr, 1, 1, "Nenhum monitor detectado via Mutter", w - 2, curses.A_DIM)
+        self._draw_separator(2, w)
 
         # Rodapé
         footer_y = h - 2
-        _safe_addstr(self.stdscr, footer_y - 1, 0, "─" * w, w, curses.A_DIM)
+        self._draw_separator(footer_y - 1, w, comet=False)
         status_attr = {
             "ok": self._c(2),
             "warn": self._c(4),
             "err": self._c(3),
+            "prog": self._c(1, curses.A_BOLD),
         }.get(self.status_kind, 0)
         _safe_addstr(self.stdscr, footer_y, 1, _trunc(self.status_msg, w - 2), w - 2, status_attr)
         keys = "[↑↓] Nav  [Enter/r] Restaurar  [R] +Novas  [X] +Fechar  [c] Novo  [s] Salvar  [a] Add  [v] Abertas  [m] Mapa  [e] Editar  [n] Renom.  [d] Excl.  [q] Sair"
@@ -248,7 +334,12 @@ class LayoutTUI:
                 suffix = f" ({count})"
                 label = _trunc(name, left_w - 3 - len(suffix)) + suffix
                 line = f" {label}".ljust(left_w - 1)
-                attr = self._c(5, curses.A_BOLD) if idx == self.selected else 0
+                if idx == self.selected:
+                    # Pulso lento entre ciano e amarelo.
+                    pair = 5 if self._anim_tick() % 16 < 11 else 9
+                    attr = self._c(pair, curses.A_BOLD)
+                else:
+                    attr = 0
                 _safe_addstr(self.stdscr, body_top + 2 + row, 0, line, left_w, attr)
 
         # Painel direito: preview dos apps agrupados por monitor
@@ -299,7 +390,8 @@ class LayoutTUI:
                             avail_title = max(0, right_w - len(name_part) - 24)
                             if avail_title > 8:
                                 name_part += f" — {_trunc(title, avail_title)}"
-                        _safe_addstr(self.stdscr, y, right_x, _trunc(name_part, right_w), right_w, curses.A_BOLD)
+                        name_attr = self._c(self._monitor_pair(conn, mon_label), curses.A_BOLD)
+                        _safe_addstr(self.stdscr, y, right_x, _trunc(name_part, right_w), right_w, name_attr)
 
                         tokens: list[tuple[str, int]] = [(geom, self._c(4))]
                         tokens += self._badge_tokens(item)
@@ -432,9 +524,10 @@ class LayoutTUI:
         name = self.layout_names[self.selected]
         layout = self.layouts[name]
 
-        # Restauração em thread: a UI continua animando (spinner + etapa atual).
+        # Restauração em thread: a UI continua animando (spinner + etapa atual + barra).
         q: queue.Queue[tuple[str, Any]] = queue.Queue()
         box: dict[str, Any] = {}
+        prog = {"done": 0, "total": 0}
 
         def worker() -> None:
             try:
@@ -443,6 +536,7 @@ class LayoutTUI:
                     always_launch=always_launch,
                     close_others=close_others,
                     on_progress=lambda msg: q.put(("msg", msg)),
+                    on_step=lambda d, t: q.put(("step", d, t)),
                 )
             except Exception as exc:
                 box["exc"] = exc
@@ -466,12 +560,18 @@ class LayoutTUI:
                         break
                     if kind == "msg":
                         current = str(payload)
+                    elif kind == "step":
+                        prog["done"], prog["total"] = payload
                     elif kind == "done":
                         done = True
                 if done:
                     break
                 elapsed = int(time.monotonic() - started)
-                self.set_status(f"[{frames[fi % len(frames)]}] {name}: {current} ({elapsed}s)", "info")
+                bar = ""
+                if prog["total"] > 0:
+                    filled = round(10 * prog["done"] / prog["total"])
+                    bar = " " + "█" * filled + "░" * (10 - filled) + f" {prog['done']}/{prog['total']}"
+                self.set_status(f"[{frames[fi % len(frames)]}] {name}: {current} ({elapsed}s){bar}", "prog")
                 fi += 1
                 self._draw_main()
                 try:
@@ -589,6 +689,47 @@ class LayoutTUI:
             elif ch in ("\x1b", "q", "v", "\n", "\r"):
                 return
 
+    def _cell_attr(self, tag: str) -> int:
+        """Atributo curses para uma tag de célula do mapa (mon:/win:/mlbl:/wlbl:)."""
+        if not tag:
+            return 0
+        kind, _, conn = tag.partition(":")
+        pair = self._monitor_pair(conn, conn)
+        if kind == "mon":
+            return self._c(pair, curses.A_DIM)
+        if kind == "mlbl":
+            return self._c(pair, curses.A_BOLD)
+        if kind == "win":
+            return self._c(pair)
+        if kind == "wlbl":
+            return self._c(pair, curses.A_BOLD)
+        return 0
+
+    def _draw_map_cells(
+        self,
+        cells: list[list[tuple[str, str]]],
+        x0: int,
+        y0: int,
+        max_rows: int,
+        reveal: int = -1,
+    ) -> None:
+        """Desenha o grid de células; `reveal` limita quantas linhas aparecem."""
+        for row_i, row in enumerate(cells):
+            if row_i >= max_rows or (reveal >= 0 and row_i >= reveal):
+                break
+            y = y0 + row_i
+            x = x0
+            while x < len(row):
+                _ch, tag = row[x]
+                attr = self._cell_attr(tag)
+                # Agrupa células consecutivas com o mesmo atributo.
+                end = x + 1
+                while end < len(row) and self._cell_attr(row[end][1]) == attr:
+                    end += 1
+                text = "".join(c for c, _ in row[x:end])
+                _safe_addstr(self.stdscr, y, x0 + x, text, end - x, attr)
+                x = end
+
     def _action_view_map(self) -> None:
         if not self.layout_names:
             return
@@ -597,11 +738,46 @@ class LayoutTUI:
         monitors = mapview.monitors_from_layout(layout) or self.monitors
         windows = layout.get("windows", [])
 
+        cols = 0
+        rows = 0
+        cells: list[list[tuple[str, str]]] = []
+
+        # Animação de entrada: as linhas do mapa "desenham" de cima para baixo.
+        body_top, body_bottom, h, w = self._draw_chrome()
+        cols = w - 2
+        rows = max(4, body_bottom - body_top)
+        cells = mapview.render_map_cells(monitors, windows, cols, rows)
+        total = len(cells)
+        shown = 0
+        self.stdscr.timeout(40)
+        try:
+            while shown < total:
+                self._draw_chrome()
+                _safe_addstr(
+                    self.stdscr,
+                    body_top,
+                    1,
+                    f"MAPA DO LAYOUT — {name}  ({len(windows)} janela(s))  [Esc/q/Enter] Voltar",
+                    w - 2,
+                    self._c(1, curses.A_BOLD),
+                )
+                self._draw_map_cells(cells, 1, body_top + 2, rows, reveal=shown)
+                _safe_addstr(self.stdscr, h - 1, 1, _trunc("[Esc/q/Enter] Voltar", w - 2), w - 2, self._c(1))
+                self.stdscr.refresh()
+                try:
+                    ch = self.stdscr.get_wch()
+                    if ch in ("\x1b", "q", "\n", "\r", curses.KEY_ENTER):
+                        return
+                except curses.error:
+                    pass
+                shown += 2
+        finally:
+            self.stdscr.timeout(-1)
+
         while True:
             body_top, body_bottom, h, w = self._draw_chrome()
             cols = w - 2
             rows = max(4, body_bottom - body_top)
-            lines = mapview.render_map(monitors, windows, cols, rows)
             _safe_addstr(
                 self.stdscr,
                 body_top,
@@ -610,11 +786,7 @@ class LayoutTUI:
                 w - 2,
                 self._c(1, curses.A_BOLD),
             )
-            for i, line in enumerate(lines):
-                y = body_top + 2 + i
-                if y > body_bottom:
-                    break
-                _safe_addstr(self.stdscr, y, 1, line, cols, 0)
+            self._draw_map_cells(cells, 1, body_top + 2, rows)
             _safe_addstr(self.stdscr, h - 1, 1, _trunc("[Esc/q/Enter] Voltar", w - 2), w - 2, self._c(1))
             self.stdscr.refresh()
             ch = self.stdscr.get_wch()
@@ -982,12 +1154,21 @@ class LayoutTUI:
                 return
 
     def run(self) -> None:
+        # Timeout de ~160ms: redesenha periodicamente para animar título,
+        # cometa e seleção mesmo sem input do usuário.
         while True:
+            self.stdscr.timeout(160)
             self._draw_main()
             try:
                 ch = self.stdscr.get_wch()
+            except curses.error:
+                continue  # timeout → próximo frame animado
             except KeyboardInterrupt:
                 break
+            # Input real: volta ao modo bloqueante para as sub-telas.
+            self.stdscr.timeout(-1)
+            if ch is None or ch == -1:
+                continue
             if ch in (curses.KEY_UP, "k"):
                 if self.layout_names:
                     self.selected = (self.selected - 1) % len(self.layout_names)
@@ -1022,6 +1203,7 @@ class LayoutTUI:
                 self.set_status("Status e lista atualizados.", "ok")
             elif ch in ("q", "\x1b"):
                 break
+        self.stdscr.timeout(-1)
 
 
 def run_tui() -> int:

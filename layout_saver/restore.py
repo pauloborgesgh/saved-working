@@ -166,6 +166,7 @@ def restore_layout(
     wait_timeout: float = 20.0,
     close_others: bool = False,
     on_progress: Callable[[str], None] | None = None,
+    on_step: Callable[[int, int], None] | None = None,
 ) -> RestoreReport:
     report = RestoreReport()
     notify = on_progress or (lambda _msg: None)
@@ -183,6 +184,25 @@ def restore_layout(
     else:
         matches, missing_indices = match_existing_windows(saved_windows, live_windows)
 
+    # Progresso: cada janela salva + cada fechamento extra conta como uma etapa.
+    total_steps = len(saved_windows)
+    if close_others:
+        matched_live_ids = {int(w["id"]) for w in matches.values()}
+        ancestors = get_ancestor_pids()
+        total_steps += sum(
+            1
+            for live in live_windows
+            if int(live["id"]) not in matched_live_ids
+            and not is_self_terminal_window(live, ancestors)
+        )
+    done_steps = 0
+
+    def step() -> None:
+        nonlocal done_steps
+        done_steps += 1
+        if on_step is not None:
+            on_step(done_steps, total_steps)
+
     # 0. Opcional: fecha janelas abertas que não fazem parte do layout
     #    (nunca fecha o terminal que está executando o comando).
     if close_others:
@@ -198,6 +218,7 @@ def restore_layout(
                 report.closed.append(str(label))
             else:
                 report.failed.append(f"{label} (erro ao fechar)")
+            step()
 
     placed_ids: list[tuple[int, dict[str, Any]]] = []
 
@@ -212,6 +233,7 @@ def restore_layout(
             placed_ids.append((int(live["id"]), saved))
         else:
             report.failed.append(f"{label} (erro ao posicionar)")
+        step()
 
     # 2. Abre janelas que ainda não estão abertas
     known_ids: set[int] = {int(w["id"]) for w in live_windows}
@@ -222,6 +244,7 @@ def restore_layout(
         cmd = saved.get("command") or []
         if not cmd:
             report.failed.append(f"{label} (sem comando para abrir)")
+            step()
             continue
         notify(f"Abrindo {label}...")
         try:
@@ -235,6 +258,7 @@ def restore_layout(
             pending.append(saved)
         except Exception as exc:
             report.failed.append(f"{label} ({exc})")
+            step()
 
     # 3. Aguarda novas janelas surgirem e posiciona cada uma
     if pending:
@@ -264,10 +288,16 @@ def restore_layout(
                     placed_ids.append((win_id, saved))
                 else:
                     report.failed.append(f"{label} (abriu, mas falhou ao posicionar)")
+                step()
 
         for saved in remaining:
             label = saved.get("app_name") or saved.get("wm_class") or "App"
             report.failed.append(f"{label} (timeout aguardando janela)")
+            step()
+
+    # Garante que o total bata mesmo se alguma janela pendente não concluiu etapa.
+    while done_steps < total_steps:
+        step()
 
     # 4. Segunda passagem rápida para apps que ajustam geometria após o primeiro render (ex.: Electron)
     if placed_ids:
