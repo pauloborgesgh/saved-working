@@ -89,7 +89,9 @@ class LayoutTUI:
         self.layout_names: list[str] = []
         self.selected = 0
         self.status_msg = "Pronto. Use as setas e os atalhos abaixo."
-        self.status_kind = "info"  # info | ok | warn | err
+        self.status_kind = "info"  # info | ok | warn | err | prog
+        self._map_sel: str | None = None
+        self._map_since = 0.0
         self._init_colors()
         self.refresh_all()
 
@@ -110,30 +112,6 @@ class LayoutTUI:
         if self._monitor_pairs:
             return self._monitor_pairs[pos % len(self._monitor_pairs)]
         return self._MONITOR_PALETTE[pos % len(self._MONITOR_PALETTE)]
-
-    def _badge_tokens(self, w: dict[str, Any]) -> list[tuple[str, int]]:
-        """Badges de estado com cor própria: FULL verde, MAX amarelo, MIN vermelho, WS cyan."""
-        tokens: list[tuple[str, int]] = []
-        if w.get("fullscreen"):
-            tokens.append(("[FULL]", self._c(2)))
-        elif w.get("maximized"):
-            tokens.append(("[MAX]", self._c(4)))
-        if w.get("minimized"):
-            tokens.append(("[MIN]", self._c(3)))
-        ws = int(w.get("workspace", 0))
-        if ws > 0:
-            tokens.append((f"[WS{ws + 1}]", self._c(1)))
-        return tokens
-
-    def _draw_right_tokens(self, y: int, right_edge: int, tokens: list[tuple[str, int]]) -> None:
-        """Desenha tokens de texto alinhados à direita, cada um com seu atributo."""
-        if not tokens:
-            return
-        total = sum(len(t) for t, _ in tokens) + 2 * (len(tokens) - 1)
-        x = right_edge - total
-        for text, attr in tokens:
-            _safe_addstr(self.stdscr, y, x, text, len(text), attr)
-            x += len(text) + 2
 
     def _init_colors(self) -> None:
         curses.curs_set(0)
@@ -342,7 +320,7 @@ class LayoutTUI:
                     attr = 0
                 _safe_addstr(self.stdscr, body_top + 2 + row, 0, line, left_w, attr)
 
-        # Painel direito: preview dos apps agrupados por monitor
+        # Painel direito: mapa visual do layout selecionado
         if not self.layout_names:
             _safe_addstr(self.stdscr, body_top, right_x, "DETALHES", right_w, curses.A_BOLD)
             if not self.bridge_ok:
@@ -361,48 +339,25 @@ class LayoutTUI:
             _safe_addstr(self.stdscr, body_top, right_x, _trunc(header, right_w), right_w, self._c(1, curses.A_BOLD))
 
             windows = layout.get("windows", [])
-            y = body_top + 2
+            map_monitors = mapview.monitors_from_layout(layout) or self.monitors
+            stats = f"{len(windows)} janela(s)  •  {len(map_monitors)} monitor(es)  •  [e] editar apps"
+            _safe_addstr(self.stdscr, body_top + 1, right_x, _trunc(stats, right_w), right_w, curses.A_DIM)
+
             if not windows:
-                _safe_addstr(self.stdscr, y, right_x, "(layout sem janelas)", right_w, curses.A_DIM)
+                _safe_addstr(self.stdscr, body_top + 3, right_x, "(layout sem janelas)", right_w, curses.A_DIM)
             else:
-                for mon_label, items, conn in _group_by_monitor(windows):
-                    if y > body_bottom:
-                        break
-                    _safe_addstr(
-                        self.stdscr,
-                        y,
-                        right_x,
-                        _trunc(f"▸ {mon_label}  ({len(items)} app{'s' if len(items) != 1 else ''})", right_w),
-                        right_w,
-                        self._c(self._monitor_pair(conn, mon_label), curses.A_BOLD),
-                    )
-                    y += 1
-                    for item in items:
-                        if y > body_bottom:
-                            break
-                        app_name = item.get("app_name") or item.get("wm_class") or "App"
-                        title = (item.get("title") or "").strip()
-                        geom = f"{item.get('width', 0)}x{item.get('height', 0)} +{item.get('rel_x', item.get('x', 0))},+{item.get('rel_y', item.get('y', 0))}"
-                        cmd_miss = " [sem cmd]" if not item.get("command") else ""
-
-                        name_part = f"  • {app_name}"
-                        if title and title.lower() != app_name.lower() and right_w > 50:
-                            avail_title = max(0, right_w - len(name_part) - 24)
-                            if avail_title > 8:
-                                name_part += f" — {_trunc(title, avail_title)}"
-                        name_attr = self._c(self._monitor_pair(conn, mon_label), curses.A_BOLD)
-                        _safe_addstr(self.stdscr, y, right_x, _trunc(name_part, right_w), right_w, name_attr)
-
-                        tokens: list[tuple[str, int]] = [(geom, self._c(4))]
-                        tokens += self._badge_tokens(item)
-                        if cmd_miss:
-                            tokens.append(("[sem cmd]", self._c(3)))
-                        meta_w = sum(len(t) for t, _ in tokens) + 2 * (len(tokens) - 1)
-                        meta_x = right_x + right_w - meta_w
-                        if meta_w <= right_w and meta_x > right_x + len(name_part) + 1:
-                            self._draw_right_tokens(y, right_x + right_w, tokens)
-                        y += 1
-                    y += 1
+                map_top = body_top + 3
+                map_rows = max(4, body_bottom - map_top + 1)
+                cells = mapview.render_map_cells(map_monitors, windows, right_w, map_rows)
+                # Reveal rápido (~0.5s) sempre que o layout selecionado muda.
+                now = time.monotonic()
+                if sel_name != self._map_sel:
+                    self._map_sel = sel_name
+                    self._map_since = now
+                reveal = -1
+                if now - self._map_since < 0.5:
+                    reveal = min(len(cells), int((now - self._map_since) / 0.5 * len(cells)) + 1)
+                self._draw_map_cells(cells, right_x, map_top, map_rows, reveal=reveal)
 
         self.stdscr.refresh()
 
@@ -714,6 +669,13 @@ class LayoutTUI:
         reveal: int = -1,
     ) -> None:
         """Desenha o grid de células; `reveal` limita quantas linhas aparecem."""
+        attr_cache: dict[str, int] = {}
+
+        def attr_of(tag: str) -> int:
+            if tag not in attr_cache:
+                attr_cache[tag] = self._cell_attr(tag)
+            return attr_cache[tag]
+
         for row_i, row in enumerate(cells):
             if row_i >= max_rows or (reveal >= 0 and row_i >= reveal):
                 break
@@ -721,10 +683,10 @@ class LayoutTUI:
             x = x0
             while x < len(row):
                 _ch, tag = row[x]
-                attr = self._cell_attr(tag)
+                attr = attr_of(tag)
                 # Agrupa células consecutivas com o mesmo atributo.
                 end = x + 1
-                while end < len(row) and self._cell_attr(row[end][1]) == attr:
+                while end < len(row) and attr_of(row[end][1]) == attr:
                     end += 1
                 text = "".join(c for c, _ in row[x:end])
                 _safe_addstr(self.stdscr, y, x0 + x, text, end - x, attr)
