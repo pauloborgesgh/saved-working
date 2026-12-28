@@ -1,7 +1,7 @@
 # Layout Saver (`layouts`)
 
 <p align="center">
-  <img src="image_layout.png" alt="Layout Saver — janelas organizadas em múltiplos monitores" width="85%">
+  <img src="https://raw.githubusercontent.com/pauloborgesgh/saved-working/main/image_layout.png" alt="Layout Saver — janelas organizadas em múltiplos monitores" width="85%">
 </p>
 
 Utilitário de terminal para gravar, listar em menu interativo (TUI) e restaurar aplicativos e posições em múltiplos monitores no **Ubuntu / GNOME Shell (49/50, Wayland ou X11)**.
