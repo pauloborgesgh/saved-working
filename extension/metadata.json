@@ -1,0 +1,11 @@
+{
+  "uuid": "layout-bridge@local",
+  "name": "Layout Bridge",
+  "description": "Private session D-Bus bridge (org.local.LayoutBridge) used by the `layouts` terminal tool to read and restore window positions across monitors on GNOME Shell Wayland.",
+  "shell-version": [
+    "49",
+    "50"
+  ],
+  "version": 1,
+  "url": "https://localhost/layout-saver"
+}

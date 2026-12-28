@@ -1,0 +1,239 @@
+# Layout Saver (`layouts`)
+
+<p align="center">
+  <img src="image_layout.png" alt="Layout Saver — janelas organizadas em múltiplos monitores" width="85%">
+</p>
+
+Utilitário de terminal para gravar, listar em menu interativo (TUI) e restaurar aplicativos e posições em múltiplos monitores no **Ubuntu / GNOME Shell (49/50, Wayland ou X11)**.
+
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+![GNOME](https://img.shields.io/badge/GNOME-49%2F50-orange)
+
+## 📋 Índice
+
+- [Funcionalidades](#funcionalidades)
+- [Requisitos](#requisitos)
+- [Instalação](#instalação)
+- [Uso](#uso)
+- [Interface TUI](#interface-tui)
+- [Solução de Problemas](#solução-de-problemas)
+- [Desenvolvimento](#desenvolvimento)
+- [Desinstalação](#desinstalação)
+
+## ✨ Funcionalidades
+
+- Salvar posições de janelas em múltiplos monitores
+- Restaurar layouts automaticamente (reposiciona janelas abertas e lança apps que faltam)
+- Interface interativa no terminal (TUI) para gerenciar layouts
+- Suporte a GNOME Shell 49/50 em Wayland e X11
+- Extensão local para D-Bus bridge (sem dependências externas)
+- Filtro por aplicativo/título ao adicionar janelas
+- Comandos manuais para apps específicos (com monitor, maximizado, etc.)
+
+## 📦 Requisitos
+
+- **Sistema**: Linux com GNOME Shell 49 ou 50
+- **Python**: 3.10 ou superior
+- **PyGObject**: `python3-gi` (já instalado por padrão no Ubuntu Desktop)
+
+### Instalar dependências manualmente (Ubuntu/Debian)
+
+```bash
+sudo apt install python3 python3-gi gir1.2-glib-2.0
+```
+
+## 🚀 Instalação
+
+### Método 1: Instalação com links (recomendado para desenvolvimento)
+
+Se você clonou o repositório e pretende manter a pasta:
+
+```bash
+cd layout-saver
+./install.sh
+```
+
+### Método 2: Instalação com cópia (recomendado para uso final)
+
+Se você baixou como `.zip` na pasta `Downloads` e pretende apagar a fonte:
+
+```bash
+cd layout-saver
+./install.sh --copy
+```
+
+### Primeira vez no Wayland
+
+O GNOME Shell em Wayland bloqueia ferramentas como `wmctrl`/`xdotool`. Este projeto instala uma pequena extensão local (`layout-bridge@local`) que expõe apenas `org.local.LayoutBridge` na sua sessão D-Bus.
+
+**Após rodar `./install.sh`:**
+
+1. **Faça logout e login uma única vez** para o GNOME reconhecer a extensão
+2. Execute `layouts status` para verificar se tudo está funcionando
+
+Se o comando `layouts` não for encontrado, adicione `~/.local/bin` ao seu `PATH`:
+
+```bash
+# Adicione ao ~/.bashrc ou ~/.zshrc
+export PATH="$HOME/.local/bin:$PATH"
+
+# Reabra o terminal ou execute:
+source ~/.bashrc
+```
+
+## 📖 Uso
+
+### Comandos básicos
+
+```bash
+layouts                                # Abre o menu interativo (TUI)
+layouts status                         # Verifica extensão e monitores
+layouts current                        # Lista janelas abertas agora
+layouts save "Trabalho"                # Salva todas as janelas atuais
+layouts restore "Trabalho"             # Restaura o layout
+layouts list                           # Lista perfis salvos e apps
+```
+
+### Comandos avançados
+
+```bash
+# Adiciona janelas abertas a um layout existente
+layouts add "Trabalho"
+
+# Adiciona filtrando por app/título
+layouts add "Trabalho" --app Chrome
+
+# Adiciona manualmente um app com comando específico
+layouts add-cmd "Trabalho" \
+  --name "VS Code" \
+  --cmd "code ." \
+  --monitor HDMI-1 \
+  --maximized
+
+# Restaura sempre abrindo novas instâncias
+layouts restore "Trabalho" --always-launch
+```
+
+## 🎮 Interface TUI
+
+Quando você executa `layouts` sem argumentos, abre uma interface interativa:
+
+| Tecla | Ação |
+|-------|------|
+| `↑` / `↓` ou `j` / `k` | Navegar entre layouts salvos |
+| `Enter` / `r` | Restaurar layout (reposiciona abertas e abre as que faltam) |
+| `Shift+R` | Restaurar sempre abrindo novas instâncias |
+| `c` | Criar novo grupo (opcionalmente já adicionando apps abertos) |
+| `s` | Salvar layout atual |
+| `a` | Selecionar apps abertos agora e adicionar ao grupo (`g` troca grupo, `c` add manual) |
+| `v` | Ver janelas abertas agora (agrupadas por monitor) |
+| `e` | Editar grupo (`Enter` comando, `a` add abertos, `n` novo manual, `m` monitor, `x` remover) |
+| `n` | Renomear layout selecionado |
+| `d` | Excluir layout selecionado |
+| `p` | Atualizar status/monitores/lista |
+| `q` | Sair |
+
+## 🔧 Solução de Problemas
+
+### Comando `layouts` não encontrado
+
+```bash
+# Verifique se ~/.local/bin está no PATH
+echo $PATH | grep -q "$HOME/.local/bin" || echo "Adicione ao PATH"
+
+# Adicione ao ~/.bashrc
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+```
+
+### Extensão não carrega no Wayland
+
+Se `layouts status` mostrar que a extensão não está ativa:
+
+1. Faça logout e login novamente
+2. Execute `layouts status` novamente
+3. Se ainda não funcionar, verifique os logs do GNOME Shell:
+   ```bash
+   journalctl /usr/bin/gnome-shell -f
+   ```
+
+### Erro "PyGObject (gi) não encontrado"
+
+```bash
+sudo apt install python3-gi gir1.2-glib-2.0
+```
+
+### Erro "gnome-shell não detectado"
+
+Este utilitário foi feito especificamente para GNOME Shell 49/50. Verifique sua versão:
+
+```bash
+gnome-shell --version
+```
+
+### Layouts não restauram corretamente
+
+- Verifique se os aplicativos estão instalados
+- Alguns apps (Flatpak, Snap) podem precisar de comandos específicos
+- Use `layouts current` para ver as janelas atuais e seus comandos
+
+## 🧪 Desenvolvimento
+
+### Executar testes
+
+```bash
+cd layout-saver
+python3 -m unittest discover tests/ -v
+```
+
+### Estrutura do projeto
+
+```
+layout-saver/
+├── extension/          # Extensão GNOME Shell (D-Bus bridge)
+│   ├── extension.js    # Lógica da extensão
+│   └── metadata.json   # Metadados (UUID, versão, shell-version)
+├── layout_saver/       # Código Python
+│   ├── apps.py         # Indexação de apps .desktop
+│   ├── bridge.py       # Comunicação D-Bus com extensão
+│   ├── cli.py          # Interface de linha de comando
+│   ├── restore.py      # Lógica de restauração de janelas
+│   ├── store.py        # Armazenamento (JSON)
+│   └── tui.py          # Interface interativa (TUI)
+├── tests/              # Testes unitários
+├── install.sh          # Script de instalação
+├── layouts             # Wrapper do comando
+├── image_layout.png    # Imagem de apresentação (README)
+├── pyproject.toml      # Configuração do pacote Python
+└── README.md           # Este arquivo
+```
+
+## 🗑️ Desinstalação
+
+```bash
+cd layout-saver
+./install.sh --uninstall
+```
+
+Isso remove:
+- O comando `layouts` de `~/.local/bin`
+- A extensão `layout-bridge@local` de `~/.local/share/gnome-shell/extensions`
+- Os arquivos copiados para `~/.local/share/layout-saver` (se usou `--copy`)
+
+**Os layouts salvos são preservados** em `~/.config/layout-saver/layouts.json`.
+
+## 📄 Licença
+
+MIT License - veja o arquivo [LICENSE](LICENSE) para detalhes.
+
+## 🤝 Contribuindo
+
+Contribuições são bem-vindas! Sinta-se à vontade para:
+
+1. Abrir uma issue para bugs ou sugestões
+2. Fazer um fork do projeto
+3. Criar uma branch para sua feature (`git checkout -b feature/nova-funcionalidade`)
+4. Commit suas mudanças (`git commit -m 'Adiciona nova funcionalidade'`)
+5. Push para a branch (`git push origin feature/nova-funcionalidade`)
+6. Abrir um Pull Request

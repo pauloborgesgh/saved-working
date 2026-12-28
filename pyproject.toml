@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "layout-saver"
+version = "1.0.0"
+description = "Grava e restaura aplicativos e posições de janelas em múltiplos monitores no GNOME (Wayland)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+layouts = "layout_saver.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["layout_saver*"]
