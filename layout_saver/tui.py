@@ -336,9 +336,7 @@ class LayoutTUI:
                 label = _trunc(name, left_w - 3 - len(suffix)) + suffix
                 line = f" {label}".ljust(left_w - 1)
                 if idx == self.selected:
-                    # Pulso lento entre ciano e amarelo.
-                    pair = 5 if self._anim_tick() % 16 < 11 else 9
-                    attr = self._c(pair, curses.A_BOLD)
+                    attr = self._c(5, curses.A_BOLD)
                 else:
                     attr = 0
                 _safe_addstr(self.stdscr, body_top + 2 + row, 0, line, left_w, attr)
