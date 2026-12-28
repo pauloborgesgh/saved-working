@@ -102,8 +102,15 @@ def render_map_cells(
     windows: list[dict[str, Any]],
     cols: int,
     rows: int,
+    dim_indices: set[int] | None = None,
+    overlays: list[tuple[dict[str, Any], str]] | None = None,
 ) -> list[list[Cell]]:
-    """Desenha monitores e janelas em um grid de células (char, tag de cor)."""
+    """Desenha monitores e janelas em um grid de células (char, tag de cor).
+
+    ``dim_indices`` esmaece janelas salvas por índice (ex.: ainda não abertas).
+    ``overlays`` são janelas extras desenhadas por cima, cada uma com um tipo
+    de tag (ex.: "open" para abertas do layout, "extra" para fora dele).
+    """
     cols = max(10, int(cols))
     rows = max(4, int(rows))
     grid: list[list[Cell]] = [[(" ", "") for _ in range(cols)] for _ in range(rows)]
@@ -130,7 +137,29 @@ def render_map_cells(
         )
 
     monitor_cells: list[tuple[int, int, int, str, str]] = []
-    window_cells: list[tuple[int, int, int, int, str, str]] = []
+    # (cx, cy, cw, ch, nome, tag_borda, tag_label)
+    draw_items: list[tuple[int, int, int, int, str, str, str]] = []
+
+    def window_tag(conn: str, dim: bool) -> tuple[str, str]:
+        return (f"wind:{conn}" if dim else f"win:{conn}",
+                f"wlbd:{conn}" if dim else f"wlbl:{conn}")
+
+    def add_window(w: dict[str, Any], border_tag: str, label_tag: str) -> None:
+        try:
+            wx = float(w.get("x", 0))
+            wy = float(w.get("y", 0))
+            ww = float(w.get("width", 0))
+            wh = float(w.get("height", 0))
+        except (TypeError, ValueError):
+            return
+        if ww <= 0 or wh <= 0:
+            return
+        cx, cy = to_cell(wx, wy)
+        cw = max(2, int(round(ww * scale)))
+        ch = max(1, int(round(wh * scale / 2.0)))
+        _draw_rect(grid, cx, cy, cw, ch, tag=border_tag)
+        name = w.get("app_name") or w.get("wm_class") or w.get("title") or "App"
+        draw_items.append((cx, cy, cw, ch, str(name), border_tag, label_tag))
 
     # 1. Monitores (fundo)
     for m in valid:
@@ -142,24 +171,15 @@ def render_map_cells(
         if conn:
             monitor_cells.append((cx, cy, cw, str(conn), conn))
 
-    # 2. Janelas salvas (por cima)
-    for w in windows:
-        try:
-            wx = float(w.get("x", 0))
-            wy = float(w.get("y", 0))
-            ww = float(w.get("width", 0))
-            wh = float(w.get("height", 0))
-        except (TypeError, ValueError):
-            continue
-        if ww <= 0 or wh <= 0:
-            continue
-        cx, cy = to_cell(wx, wy)
-        cw = max(2, int(round(ww * scale)))
-        ch = max(1, int(round(wh * scale / 2.0)))
+    # 2. Janelas salvas + overlays vivos (por cima, nesta ordem)
+    for wi, w in enumerate(windows):
         conn = _window_connector(w, valid)
-        _draw_rect(grid, cx, cy, cw, ch, tag=f"win:{conn}")
-        name = w.get("app_name") or w.get("wm_class") or w.get("title") or "App"
-        window_cells.append((cx, cy, cw, ch, str(name), conn))
+        dim = dim_indices is not None and wi in dim_indices
+        border_tag, label_tag = window_tag(conn, dim)
+        add_window(w, border_tag, label_tag)
+    for w, kind in overlays or []:
+        conn = _window_connector(w, valid)
+        add_window(w, f"{kind}:{conn}", f"{kind}l:{conn}")
 
     # 3. Labels por último: monitores na borda superior, janelas no interior
     #    com stagger vertical para evitar sobreposição de textos.
@@ -175,7 +195,7 @@ def render_map_cells(
                 _put(grid, *cell, ch_, f"mlbl:{conn}")
                 occupied.add(cell)
 
-    for cx, cy, cw, ch, name, conn in window_cells:
+    for cx, cy, cw, ch, name, _bt, lt in draw_items:
         if cw < 6 or ch < 3:
             continue
         text = _trunc(name, cw - 2)
@@ -183,7 +203,7 @@ def render_map_cells(
             cells = [(cx + 1 + i, row) for i in range(len(text))]
             if all(cell not in occupied for cell in cells):
                 for cell, ch_ in zip(cells, text):
-                    _put(grid, *cell, ch_, f"wlbl:{conn}")
+                    _put(grid, *cell, ch_, lt)
                     occupied.add(cell)
                 break
 
