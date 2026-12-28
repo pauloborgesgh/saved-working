@@ -93,6 +93,7 @@ class LayoutTUI:
         self._map_sel: str | None = None
         self._map_since = 0.0
         self._live_windows: list[dict[str, Any]] = []
+        self._live_monitors: list[MonitorInfo] = []
         self._live_ts = 0.0
         self._init_colors()
         self.refresh_all()
@@ -343,41 +344,34 @@ class LayoutTUI:
             windows = layout.get("windows", [])
             map_monitors = mapview.monitors_from_layout(layout) or self.monitors
 
-            # Janelas abertas agora: refresh a cada ~2s para o overlay ao vivo.
+            # Estado ao vivo: monitores + janelas abertas, refresh a cada ~2s.
             now = time.monotonic()
             if now - self._live_ts > 2.0:
                 try:
                     self._live_windows = bridge.list_windows()
+                    self._live_monitors = bridge.list_monitors()
                 except BridgeError:
                     pass
                 self._live_ts = now
             live = self._live_windows
+            live_monitors = self._live_monitors or map_monitors
 
-            dim_indices: set[int] = set()
-            overlays: list[tuple[dict[str, Any], str]] = []
-            if live and windows:
-                matches, missing = restore.match_existing_windows(windows, live)
-                dim_indices = set(missing)
-                matched_ids = {int(w["id"]) for w in matches.values()}
-                overlays = [
-                    (lw, "open" if int(lw["id"]) in matched_ids else "extra")
-                    for lw in live
-                ]
             stats = (
                 f"{len(windows)} salva(s)  •  {len(live)} aberta(s) agora"
-                f"  •  {len(map_monitors)} monitor(es)  •  [e] editar"
+                f"  •  {len(live_monitors)} monitor(es)  •  [e] editar"
             )
             _safe_addstr(self.stdscr, body_top + 1, right_x, _trunc(stats, right_w), right_w, curses.A_DIM)
 
-            if not windows:
-                _safe_addstr(self.stdscr, body_top + 3, right_x, "(layout sem janelas)", right_w, curses.A_DIM)
+            # Mapa ao vivo: monitores reais + janelas abertas nas posições atuais.
+            map_top = body_top + 3
+            map_rows = max(4, body_bottom - map_top)  # última linha = dicas
+            if live:
+                cells = mapview.render_map_cells(live_monitors, live, right_w, map_rows)
+            elif windows:
+                cells = mapview.render_map_cells(map_monitors, windows, right_w, map_rows)
             else:
-                map_top = body_top + 3
-                map_rows = max(4, body_bottom - map_top)  # última linha = legenda
-                cells = mapview.render_map_cells(
-                    map_monitors, windows, right_w, map_rows,
-                    dim_indices=dim_indices, overlays=overlays,
-                )
+                cells = []
+            if cells:
                 # Reveal rápido (~0.5s) sempre que o layout selecionado muda.
                 if sel_name != self._map_sel:
                     self._map_sel = sel_name
@@ -386,19 +380,12 @@ class LayoutTUI:
                 if now - self._map_since < 0.5:
                     reveal = min(len(cells), int((now - self._map_since) / 0.5 * len(cells)) + 1)
                 self._draw_map_cells(cells, right_x, map_top, map_rows, reveal=reveal)
+            else:
+                _safe_addstr(self.stdscr, map_top, right_x, "(nada aberto no momento)", right_w, curses.A_DIM)
 
-                # Legenda das cores do mapa.
-                lx = right_x
-                for glyph, text, attr in (
-                    ("■", " posição salva", self._c(1)),
-                    ("□", " ainda fechada", curses.A_DIM),
-                    ("■", " aberta no layout", self._c(2, curses.A_BOLD)),
-                    ("■", " extra fora do layout", self._c(4, curses.A_BOLD)),
-                ):
-                    _safe_addstr(self.stdscr, body_bottom, lx, glyph, 1, attr)
-                    lx += 1
-                    _safe_addstr(self.stdscr, body_bottom, lx, text, len(text) + 2, attr)
-                    lx += len(text) + 2
+            # Dicas na última linha do painel.
+            hint = "[m] mapa do layout salvo  •  [e] editar apps  •  [v] janelas abertas"
+            _safe_addstr(self.stdscr, body_bottom, right_x, _trunc(hint, right_w), right_w, curses.A_DIM)
 
         self.stdscr.refresh()
 
@@ -699,12 +686,6 @@ class LayoutTUI:
             return self._c(pair)
         if kind == "wlbl":
             return self._c(pair, curses.A_BOLD)
-        if kind in ("wind", "wlbd"):
-            return self._c(pair, curses.A_DIM)
-        if kind.startswith("open"):
-            return self._c(2, curses.A_BOLD)   # aberta e faz parte do layout
-        if kind.startswith("extra"):
-            return self._c(4, curses.A_BOLD)  # aberta mas fora do layout
         return 0
 
     def _draw_map_cells(
