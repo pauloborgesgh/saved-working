@@ -541,13 +541,14 @@ class LayoutTUI:
             while not done:
                 while True:
                     try:
-                        kind, payload = q.get_nowait()
+                        item = q.get_nowait()
                     except queue.Empty:
                         break
+                    kind = item[0]
                     if kind == "msg":
-                        current = str(payload)
+                        current = str(item[1])
                     elif kind == "step":
-                        prog["done"], prog["total"] = payload
+                        prog["done"], prog["total"] = item[1], item[2]
                     elif kind == "done":
                         done = True
                 if done:
@@ -559,7 +560,10 @@ class LayoutTUI:
                     bar = " " + "█" * filled + "░" * (10 - filled) + f" {prog['done']}/{prog['total']}"
                 self.set_status(f"[{frames[fi % len(frames)]}] {name}: {current} ({elapsed}s){bar}", "prog")
                 fi += 1
-                self._draw_main()
+                try:
+                    self._draw_main()
+                except curses.error:
+                    pass  # terminal redimensionado durante o restore
                 try:
                     self.stdscr.get_wch()  # input descartado durante o restore
                 except curses.error:
@@ -752,20 +756,13 @@ class LayoutTUI:
             )
 
     def _cell_attr(self, tag: str) -> int:
-        """Atributo curses para uma tag de célula do mapa (mon:/win:/mlbl:/wlbl:)."""
+        """Cor única para todo o mapa do layout salvo (borda, labels, janelas)."""
         if not tag:
             return 0
-        kind, _, conn = tag.partition(":")
-        pair = self._monitor_pair(conn, conn)
+        kind = tag.partition(":")[0]
         if kind == "mon":
-            return self._c(pair, curses.A_DIM)
-        if kind == "mlbl":
-            return self._c(pair, curses.A_BOLD)
-        if kind == "win":
-            return self._c(pair)
-        if kind == "wlbl":
-            return self._c(pair, curses.A_BOLD)
-        return 0
+            return self._c(1, curses.A_DIM)
+        return self._c(1, curses.A_BOLD if kind in ("mlbl", "wlbl") else 0)
 
     def _draw_map_cells(
         self,
@@ -1227,7 +1224,10 @@ class LayoutTUI:
         # cometa e seleção mesmo sem input do usuário.
         while True:
             self.stdscr.timeout(160)
-            self._draw_main()
+            try:
+                self._draw_main()
+            except curses.error:
+                continue  # terminal redimensionado no meio do desenho
             try:
                 ch = self.stdscr.get_wch()
             except curses.error:
@@ -1237,6 +1237,9 @@ class LayoutTUI:
             # Input real: volta ao modo bloqueante para as sub-telas.
             self.stdscr.timeout(-1)
             if ch is None or ch == -1:
+                continue
+            if ch == curses.KEY_RESIZE:
+                self.stdscr.clear()
                 continue
             if ch in (curses.KEY_UP, "k"):
                 if self.layout_names:
