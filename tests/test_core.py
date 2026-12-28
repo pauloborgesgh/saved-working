@@ -14,7 +14,8 @@ from layout_saver.autostart import (
     installed_layout,
     remove_autostart,
 )
-from layout_saver.bridge import MonitorInfo, match_monitor_for_rect, try_enable_extension
+from layout_saver.bridge import BridgeError, MonitorInfo, match_monitor_for_rect, try_enable_extension
+from layout_saver.doctor import run_checks
 from layout_saver.mapview import monitors_from_layout, render_map
 from layout_saver.notify import send_notification
 from layout_saver.restore import (
@@ -26,6 +27,7 @@ from layout_saver.restore import (
 )
 from layout_saver.store import (
     add_windows_to_layout,
+    best_layout_match,
     build_window_record,
     delete_layout,
     export_payload,
@@ -196,6 +198,22 @@ class TestAutostart(unittest.TestCase):
             self.assertIsNone(installed_layout(directory))
             self.assertFalse(remove_autostart(directory))
 
+    def test_autostart_close_others_and_auto(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            path = install_autostart(
+                "Trabalho",
+                close_others=True,
+                directory=directory,
+            )
+            content = path.read_text(encoding="utf-8")
+            self.assertIn("--close-others", content)
+
+            install_autostart("auto", auto=True, directory=directory)
+            content = path.read_text(encoding="utf-8")
+            self.assertIn("Exec=layouts auto --delay 8", content)
+            self.assertEqual(installed_layout(directory), "auto")
+
     def test_install_rejects_empty_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
@@ -345,6 +363,44 @@ class TestCloseOthers(unittest.TestCase):
         self.assertEqual(report.closed, ["Extra"])
         self.assertEqual(report.repositioned, ["AppA"])
         self.assertEqual(report.failed, [])
+
+
+class TestBestLayoutMatch(unittest.TestCase):
+    def _layouts(self) -> dict:
+        return {
+            "SóNote": {"monitors": {"eDP-1": {}}, "updated_at": "2026-01-01T00:00:00"},
+            "Dock": {"monitors": {"eDP-1": {}, "HDMI-1": {}}, "updated_at": "2026-01-02T00:00:00"},
+            "Outro": {"monitors": {"DP-1": {}}, "updated_at": "2026-01-03T00:00:00"},
+        }
+
+    def test_exact_match_wins(self) -> None:
+        layouts = self._layouts()
+        self.assertEqual(best_layout_match(layouts, {"eDP-1", "HDMI-1"}), "Dock")
+
+    def test_subset_match_prefers_fewer_extra_monitors(self) -> None:
+        layouts = self._layouts()
+        # Com só eDP-1: 'SóNote' (0 extras) vence 'Dock' (1 extra).
+        self.assertEqual(best_layout_match(layouts, {"eDP-1"}), "SóNote")
+
+    def test_no_overlap_returns_none(self) -> None:
+        layouts = self._layouts()
+        self.assertIsNone(best_layout_match(layouts, {"DP-2"}))
+        self.assertIsNone(best_layout_match(layouts, set()))
+
+
+class TestDoctor(unittest.TestCase):
+    def test_run_checks_returns_valid_levels(self) -> None:
+        checks = run_checks()
+        self.assertTrue(checks)
+        for level, msg in checks:
+            self.assertIn(level, ("ok", "warn", "err", "info"))
+            self.assertTrue(msg)
+
+    @patch("layout_saver.doctor.bridge.ping", side_effect=BridgeError("fora"))
+    @patch("layout_saver.doctor.bridge.list_monitors", side_effect=BridgeError("fora"))
+    def test_extension_error_is_reported(self, _mon, _ping) -> None:
+        errs = [m for lvl, m in run_checks() if lvl == "err"]
+        self.assertTrue(any("Extensão" in m for m in errs))
 
 
 if __name__ == "__main__":

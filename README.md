@@ -31,6 +31,9 @@ Utilitário de terminal para gravar, listar em menu interativo (TUI) e restaurar
 - Notificação desktop ao concluir a restauração
 - Exportar/importar layouts em JSON (`export`/`import`)
 - `--close-others` para fechar janelas fora do layout ao restaurar
+- `layouts auto`: escolhe o layout certo conforme os monitores conectados
+- `layouts doctor`: diagnóstico completo do ambiente
+- Autostart com modo `auto` e opção `--close-others`
 - Suporte a GNOME Shell 49/50 em Wayland e X11
 - Extensão local para D-Bus bridge (sem dependências externas)
 - Filtro por aplicativo/título ao adicionar janelas
@@ -122,11 +125,19 @@ layouts restore "Trabalho" --always-launch
 # Fecha janelas abertas que NÃO estão no layout
 layouts restore "Trabalho" --close-others
 
+# Detecta o setup de monitores e restaura o layout correspondente
+# (ex.: notebook sozinho vs. notebook + monitor externo)
+layouts auto
+
+# Diagnóstico completo do ambiente
+layouts doctor
+
 # Mapa visual ASCII dos monitores e janelas do layout
 layouts map "Trabalho"
 
 # Restaurar automaticamente no login
 layouts autostart "Trabalho"
+layouts autostart auto --close-others   # modo auto: escolhe pelo setup de monitores
 layouts autostart            # mostra se há autostart configurado
 layouts autostart --remove   # desativa
 
@@ -149,6 +160,7 @@ Quando você executa `layouts` sem argumentos, abre uma interface interativa:
 | `↑` / `↓` ou `j` / `k` | Navegar entre layouts salvos |
 | `Enter` / `r` | Restaurar layout (reposiciona abertas e abre as que faltam) |
 | `Shift+R` | Restaurar sempre abrindo novas instâncias |
+| `X` (Shift+X) | Restaurar fechando janelas que não estão no layout |
 | `c` | Criar novo grupo (opcionalmente já adicionando apps abertos) |
 | `s` | Salvar layout atual |
 | `a` | Selecionar apps abertos agora e adicionar ao grupo (`g` troca grupo, `c` add manual) |
@@ -225,6 +237,7 @@ layout-saver/
 │   ├── autostart.py    # Restauração automática no login
 │   ├── bridge.py       # Comunicação D-Bus com extensão
 │   ├── cli.py          # Interface de linha de comando
+│   ├── doctor.py       # Diagnóstico do ambiente
 │   ├── mapview.py      # Mapa ASCII dos monitores/janelas
 │   ├── notify.py       # Notificações desktop (notify-send)
 │   ├── restore.py      # Lógica de restauração de janelas

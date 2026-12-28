@@ -181,6 +181,29 @@ def rename_layout(old_name: str, new_name: str, path: Path = DEFAULT_STORE_PATH)
     return True
 
 
+def best_layout_match(layouts: dict[str, dict[str, Any]], connectors: set[str]) -> str | None:
+    """Escolhe o layout salvo cujo conjunto de monitores melhor corresponde aos conectores atuais.
+
+    Critérios: maior interseção de conectores, depois menos conectores salvos
+    ausentes, depois menos conectores atuais ausentes no layout, e por fim o
+    layout atualizado mais recentemente.
+    """
+    if not connectors:
+        return None
+    best: tuple[tuple[int, int, int, str], str] | None = None
+    for name, data in layouts.items():
+        saved = {str(c) for c in (data.get("monitors") or {})}
+        inter = len(saved & connectors)
+        if inter == 0:
+            continue
+        extra = len(saved - connectors)
+        missing = len(connectors - saved)
+        key = (inter, -extra, -missing, str(data.get("updated_at") or ""))
+        if best is None or key > best[0]:
+            best = (key, name)
+    return best[1] if best else None
+
+
 EXPORT_FORMAT = "layout-saver"
 EXPORT_VERSION = 1
 

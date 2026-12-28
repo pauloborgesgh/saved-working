@@ -150,7 +150,7 @@ class LayoutTUI:
             "err": self._c(3),
         }.get(self.status_kind, 0)
         _safe_addstr(self.stdscr, footer_y, 1, _trunc(self.status_msg, w - 2), w - 2, status_attr)
-        keys = "[↑↓] Nav  [Enter/r] Restaurar  [c] Novo grupo  [s] Salvar  [a] Add  [v] Abertas  [m] Mapa  [e] Editar  [n] Renomear  [d] Excluir  [q] Sair"
+        keys = "[↑↓] Nav  [Enter/r] Restaurar  [R] +Novas  [X] +Fechar  [c] Novo  [s] Salvar  [a] Add  [v] Abertas  [m] Mapa  [e] Editar  [n] Renom.  [d] Excl.  [q] Sair"
         _safe_addstr(self.stdscr, h - 1, 1, _trunc(keys, w - 2), w - 2, self._c(1))
 
         body_top = 3
@@ -373,7 +373,7 @@ class LayoutTUI:
         except Exception as exc:
             self.set_status(f"Erro ao salvar: {exc}", "err")
 
-    def _action_restore(self, always_launch: bool = False) -> None:
+    def _action_restore(self, always_launch: bool = False, close_others: bool = False) -> None:
         if not self.layout_names:
             self.set_status("Nenhum layout salvo para restaurar.", "warn")
             return
@@ -391,6 +391,7 @@ class LayoutTUI:
             report = restore.restore_layout(
                 layout,
                 always_launch=always_launch,
+                close_others=close_others,
                 on_progress=on_progress,
             )
             parts = []
@@ -905,9 +906,11 @@ class LayoutTUI:
                 if self.layout_names:
                     self.selected = (self.selected + 1) % len(self.layout_names)
             elif ch in ("\n", "\r", curses.KEY_ENTER, "r"):
-                self._action_restore(always_launch=False)
+                self._action_restore()
             elif ch == "R":
                 self._action_restore(always_launch=True)
+            elif ch == "X":
+                self._action_restore(close_others=True)
             elif ch == "c":
                 self._action_create_group()
             elif ch == "s":
