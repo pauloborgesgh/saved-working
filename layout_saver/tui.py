@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import curses
+import queue
 import shlex
+import threading
+import time
 from typing import Any
 
 from . import bridge, mapview, notify, restore, store
@@ -50,8 +53,9 @@ def _state_badges(w: dict[str, Any]) -> str:
     return " ".join(f"[{b}]" for b in badges)
 
 
-def _group_by_monitor(windows: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
-    groups: dict[str, list[dict[str, Any]]] = {}
+def _group_by_monitor(windows: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]], str]]:
+    """Agrupa janelas por monitor. Retorna (rótulo, janelas, conector)."""
+    groups: dict[str, tuple[list[dict[str, Any]], str]] = {}
     order: list[str] = []
     for w in windows:
         conn = (w.get("monitor_connector") or "").strip()
@@ -61,13 +65,15 @@ def _group_by_monitor(windows: list[dict[str, Any]]) -> list[tuple[str, list[dic
         else:
             label = conn or mname or f"Monitor {w.get('monitor_index', 0)}"
         if label not in groups:
-            groups[label] = []
+            groups[label] = ([], conn)
             order.append(label)
-        groups[label].append(w)
-    return [(label, groups[label]) for label in order]
+        groups[label][0].append(w)
+    return [(label, items, conn) for label, (items, conn) in ((l, groups[l]) for l in order)]
 
 
 class LayoutTUI:
+    _MONITOR_PALETTE = (1, 6, 4, 2, 7, 8, 3)
+
     def __init__(self, stdscr: curses.window) -> None:
         self.stdscr = stdscr
         self.desktop_index = DesktopIndex()
@@ -82,6 +88,44 @@ class LayoutTUI:
         self._init_colors()
         self.refresh_all()
 
+    def _monitor_pair(self, connector: str, label: str = "") -> int:
+        """Cor estável por monitor: posição na lista atual ou hash do nome."""
+        conns = [m.connector for m in self.monitors]
+        idx = conns.index(connector) if connector in conns else -1
+        if idx < 0:
+            for i, m in enumerate(self.monitors):
+                if m.name and m.name in label:
+                    idx = i
+                    break
+        if idx >= 0:
+            return self._MONITOR_PALETTE[idx % len(self._MONITOR_PALETTE)]
+        seed = connector or label or "?"
+        return self._MONITOR_PALETTE[sum(ord(c) for c in seed) % len(self._MONITOR_PALETTE)]
+
+    def _badge_tokens(self, w: dict[str, Any]) -> list[tuple[str, int]]:
+        """Badges de estado com cor própria: FULL verde, MAX amarelo, MIN vermelho, WS cyan."""
+        tokens: list[tuple[str, int]] = []
+        if w.get("fullscreen"):
+            tokens.append(("[FULL]", self._c(2)))
+        elif w.get("maximized"):
+            tokens.append(("[MAX]", self._c(4)))
+        if w.get("minimized"):
+            tokens.append(("[MIN]", self._c(3)))
+        ws = int(w.get("workspace", 0))
+        if ws > 0:
+            tokens.append((f"[WS{ws + 1}]", self._c(1)))
+        return tokens
+
+    def _draw_right_tokens(self, y: int, right_edge: int, tokens: list[tuple[str, int]]) -> None:
+        """Desenha tokens de texto alinhados à direita, cada um com seu atributo."""
+        if not tokens:
+            return
+        total = sum(len(t) for t, _ in tokens) + 2 * (len(tokens) - 1)
+        x = right_edge - total
+        for text, attr in tokens:
+            _safe_addstr(self.stdscr, y, x, text, len(text), attr)
+            x += len(text) + 2
+
     def _init_colors(self) -> None:
         curses.curs_set(0)
         curses.use_default_colors()
@@ -93,6 +137,8 @@ class LayoutTUI:
             curses.init_pair(4, curses.COLOR_YELLOW, -1)   # aviso / badges
             curses.init_pair(5, curses.COLOR_BLACK, curses.COLOR_CYAN)  # seleção
             curses.init_pair(6, curses.COLOR_MAGENTA, -1)  # monitor header
+            curses.init_pair(7, curses.COLOR_BLUE, -1)     # monitor extra
+            curses.init_pair(8, curses.COLOR_WHITE, -1)    # monitor extra
 
     def _c(self, pair: int, extra: int = 0) -> int:
         if curses.has_colors():
@@ -228,7 +274,7 @@ class LayoutTUI:
             if not windows:
                 _safe_addstr(self.stdscr, y, right_x, "(layout sem janelas)", right_w, curses.A_DIM)
             else:
-                for mon_label, items in _group_by_monitor(windows):
+                for mon_label, items, conn in _group_by_monitor(windows):
                     if y > body_bottom:
                         break
                     _safe_addstr(
@@ -237,7 +283,7 @@ class LayoutTUI:
                         right_x,
                         _trunc(f"▸ {mon_label}  ({len(items)} app{'s' if len(items) != 1 else ''})", right_w),
                         right_w,
-                        self._c(6, curses.A_BOLD),
+                        self._c(self._monitor_pair(conn, mon_label), curses.A_BOLD),
                     )
                     y += 1
                     for item in items:
@@ -246,20 +292,23 @@ class LayoutTUI:
                         app_name = item.get("app_name") or item.get("wm_class") or "App"
                         title = (item.get("title") or "").strip()
                         geom = f"{item.get('width', 0)}x{item.get('height', 0)} +{item.get('rel_x', item.get('x', 0))},+{item.get('rel_y', item.get('y', 0))}"
-                        badges = _state_badges(item)
                         cmd_miss = " [sem cmd]" if not item.get("command") else ""
-                        meta = "  ".join(part for part in (geom, badges) if part) + cmd_miss
 
                         name_part = f"  • {app_name}"
                         if title and title.lower() != app_name.lower() and right_w > 50:
-                            avail_title = max(0, right_w - len(name_part) - len(meta) - 6)
+                            avail_title = max(0, right_w - len(name_part) - 24)
                             if avail_title > 8:
                                 name_part += f" — {_trunc(title, avail_title)}"
                         _safe_addstr(self.stdscr, y, right_x, _trunc(name_part, right_w), right_w, curses.A_BOLD)
-                        meta_x = right_x + max(0, right_w - len(meta))
-                        if meta_x > right_x + len(name_part) + 1:
-                            meta_attr = self._c(3) if cmd_miss else self._c(4)
-                            _safe_addstr(self.stdscr, y, meta_x, meta, len(meta), meta_attr)
+
+                        tokens: list[tuple[str, int]] = [(geom, self._c(4))]
+                        tokens += self._badge_tokens(item)
+                        if cmd_miss:
+                            tokens.append(("[sem cmd]", self._c(3)))
+                        meta_w = sum(len(t) for t, _ in tokens) + 2 * (len(tokens) - 1)
+                        meta_x = right_x + right_w - meta_w
+                        if meta_w <= right_w and meta_x > right_x + len(name_part) + 1:
+                            self._draw_right_tokens(y, right_x + right_w, tokens)
                         y += 1
                     y += 1
 
@@ -383,34 +432,74 @@ class LayoutTUI:
         name = self.layout_names[self.selected]
         layout = self.layouts[name]
 
-        def on_progress(msg: str) -> None:
-            self.set_status(f"[{name}] {msg}", "info")
-            self._draw_main()
+        # Restauração em thread: a UI continua animando (spinner + etapa atual).
+        q: queue.Queue[tuple[str, Any]] = queue.Queue()
+        box: dict[str, Any] = {}
 
+        def worker() -> None:
+            try:
+                box["report"] = restore.restore_layout(
+                    layout,
+                    always_launch=always_launch,
+                    close_others=close_others,
+                    on_progress=lambda msg: q.put(("msg", msg)),
+                )
+            except Exception as exc:
+                box["exc"] = exc
+            finally:
+                q.put(("done", None))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+        fi = 0
+        current = "iniciando..."
+        started = time.monotonic()
+        done = False
+        self.stdscr.timeout(90)
         try:
-            report = restore.restore_layout(
-                layout,
-                always_launch=always_launch,
-                close_others=close_others,
-                on_progress=on_progress,
-            )
-            parts = []
-            if report.repositioned:
-                parts.append(f"{len(report.repositioned)} reposicionada(s)")
-            if report.launched:
-                parts.append(f"{len(report.launched)} aberta(s)")
-            if report.failed:
-                parts.append(f"{len(report.failed)} falha(s): {report.failed[0]}")
-            summary = ", ".join(parts) if parts else "nenhuma janela processada"
-            kind = "warn" if report.failed else "ok"
-            self.set_status(f"'{name}': {summary}.", kind)
-            notify.send_notification(
-                f"Layout '{name}'",
-                summary,
-                urgency="critical" if report.failed else "normal",
-            )
-        except Exception as exc:
-            self.set_status(f"Erro ao restaurar '{name}': {exc}", "err")
+            while not done:
+                while True:
+                    try:
+                        kind, payload = q.get_nowait()
+                    except queue.Empty:
+                        break
+                    if kind == "msg":
+                        current = str(payload)
+                    elif kind == "done":
+                        done = True
+                if done:
+                    break
+                elapsed = int(time.monotonic() - started)
+                self.set_status(f"[{frames[fi % len(frames)]}] {name}: {current} ({elapsed}s)", "info")
+                fi += 1
+                self._draw_main()
+                try:
+                    self.stdscr.get_wch()  # input descartado durante o restore
+                except curses.error:
+                    pass  # timeout do curses → próximo frame
+        finally:
+            self.stdscr.timeout(-1)
+
+        if "exc" in box:
+            self.set_status(f"Erro ao restaurar '{name}': {box['exc']}", "err")
+            return
+        report = box["report"]
+        parts = []
+        if report.repositioned:
+            parts.append(f"{len(report.repositioned)} reposicionada(s)")
+        if report.launched:
+            parts.append(f"{len(report.launched)} aberta(s)")
+        if report.failed:
+            parts.append(f"{len(report.failed)} falha(s): {report.failed[0]}")
+        summary = ", ".join(parts) if parts else "nenhuma janela processada"
+        kind = "warn" if report.failed else "ok"
+        self.set_status(f"'{name}': {summary}.", kind)
+        notify.send_notification(
+            f"Layout '{name}'",
+            summary,
+            urgency="critical" if report.failed else "normal",
+        )
 
     def _action_rename(self) -> None:
         if not self.layout_names:
@@ -462,8 +551,8 @@ class LayoutTUI:
                 self._c(1, curses.A_BOLD),
             )
             lines: list[tuple[str, int]] = []
-            for mon_label, items in _group_by_monitor(records):
-                lines.append((f"▸ {mon_label} ({len(items)})", self._c(6, curses.A_BOLD)))
+            for mon_label, items, conn in _group_by_monitor(records):
+                lines.append((f"▸ {mon_label} ({len(items)})", self._c(self._monitor_pair(conn, mon_label), curses.A_BOLD)))
                 for item in items:
                     app_name = item.get("app_name") or item.get("wm_class") or "App"
                     geom = f"{item.get('width', 0)}x{item.get('height', 0)} +{item.get('rel_x', 0)},+{item.get('rel_y', 0)}"
