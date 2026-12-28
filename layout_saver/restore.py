@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import bridge
+from .apps import get_ancestor_pids, is_self_terminal_window
 from .bridge import MonitorInfo
 
 
@@ -15,6 +16,7 @@ from .bridge import MonitorInfo
 class RestoreReport:
     repositioned: list[str] = field(default_factory=list)
     launched: list[str] = field(default_factory=list)
+    closed: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
 
 
@@ -153,6 +155,7 @@ def report_summary(report: RestoreReport) -> str:
     return (
         f"{len(report.repositioned)} reposicionada(s), "
         f"{len(report.launched)} aberta(s), "
+        f"{len(report.closed)} fechada(s), "
         f"{len(report.failed)} falha(s)"
     )
 
@@ -161,6 +164,7 @@ def restore_layout(
     layout: dict[str, Any],
     always_launch: bool = False,
     wait_timeout: float = 20.0,
+    close_others: bool = False,
     on_progress: Callable[[str], None] | None = None,
 ) -> RestoreReport:
     report = RestoreReport()
@@ -178,6 +182,22 @@ def restore_layout(
         missing_indices = list(range(len(saved_windows)))
     else:
         matches, missing_indices = match_existing_windows(saved_windows, live_windows)
+
+    # 0. Opcional: fecha janelas abertas que não fazem parte do layout
+    #    (nunca fecha o terminal que está executando o comando).
+    if close_others:
+        matched_live_ids = {int(w["id"]) for w in matches.values()}
+        ancestors = get_ancestor_pids()
+        for live in live_windows:
+            lid = int(live["id"])
+            if lid in matched_live_ids or is_self_terminal_window(live, ancestors):
+                continue
+            label = live.get("app_name") or live.get("wm_class") or live.get("title") or f"Janela {lid}"
+            notify(f"Fechando {label}...")
+            if bridge.close_window(lid):
+                report.closed.append(str(label))
+            else:
+                report.failed.append(f"{label} (erro ao fechar)")
 
     placed_ids: list[tuple[int, dict[str, Any]]] = []
 

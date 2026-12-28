@@ -29,6 +29,8 @@ Utilitário de terminal para gravar, listar em menu interativo (TUI) e restaurar
 - Mapa visual ASCII dos monitores e janelas (`layouts map` ou tecla `m` no TUI)
 - Restauração automática no login (`layouts autostart`)
 - Notificação desktop ao concluir a restauração
+- Exportar/importar layouts em JSON (`export`/`import`)
+- `--close-others` para fechar janelas fora do layout ao restaurar
 - Suporte a GNOME Shell 49/50 em Wayland e X11
 - Extensão local para D-Bus bridge (sem dependências externas)
 - Filtro por aplicativo/título ao adicionar janelas
@@ -117,6 +119,9 @@ layouts add-cmd "Trabalho" \
 # Restaura sempre abrindo novas instâncias
 layouts restore "Trabalho" --always-launch
 
+# Fecha janelas abertas que NÃO estão no layout
+layouts restore "Trabalho" --close-others
+
 # Mapa visual ASCII dos monitores e janelas do layout
 layouts map "Trabalho"
 
@@ -124,9 +129,16 @@ layouts map "Trabalho"
 layouts autostart "Trabalho"
 layouts autostart            # mostra se há autostart configurado
 layouts autostart --remove   # desativa
+
+# Exportar/importar layouts (para backup ou compartilhar setups)
+layouts export "Trabalho" -o ~/trabalho.layout.json
+layouts export --all -o ~/meus-layouts.json
+layouts import ~/trabalho.layout.json
 ```
 
-> 💡 Ao terminar um `restore`, o Layout Saver envia uma **notificação desktop** com o resumo (X reposicionadas, Y abertas, Z falhas). O autostart aguarda 8s após o login por padrão (`--delay` ajusta isso) para dar tempo do GNOME carregar a extensão.
+> 💡 Ao terminar um `restore`, o Layout Saver envia uma **notificação desktop** com o resumo. O autostart aguarda 8s após o login por padrão (`--delay` ajusta isso) para dar tempo do GNOME carregar a extensão.
+>
+> ⚠️ O recurso `--close-others` usa o método `CloseWindow` da extensão (v1.1.0+). Após atualizar o projeto, faça **logout/login** uma vez para o GNOME recarregar o código da extensão.
 
 ## 🎮 Interface TUI
 

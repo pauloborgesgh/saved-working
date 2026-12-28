@@ -181,6 +181,57 @@ def rename_layout(old_name: str, new_name: str, path: Path = DEFAULT_STORE_PATH)
     return True
 
 
+EXPORT_FORMAT = "layout-saver"
+EXPORT_VERSION = 1
+
+
+def export_payload(name: str | None = None, include_all: bool = False, path: Path = DEFAULT_STORE_PATH) -> dict[str, Any]:
+    """Monta o payload JSON para exportar um layout (name) ou todos (include_all)."""
+    layouts = list_layouts(path)
+    payload: dict[str, Any] = {"format": EXPORT_FORMAT, "version": EXPORT_VERSION}
+    if include_all:
+        payload["layouts"] = layouts
+        return payload
+    if not name or name not in layouts:
+        raise KeyError(name or "")
+    payload["name"] = name
+    payload.update(layouts[name])
+    return payload
+
+
+def import_payload(data: dict[str, Any], path: Path = DEFAULT_STORE_PATH) -> list[str]:
+    """Importa payload(s) de export_payload. Retorna os nomes importados/substituídos."""
+    if not isinstance(data, dict):
+        raise ValueError("Arquivo de importação inválido.")
+
+    entries: list[tuple[str, dict[str, Any]]] = []
+    bulk = data.get("layouts")
+    if isinstance(bulk, dict):
+        entries = [(str(k), v) for k, v in bulk.items() if isinstance(v, dict)]
+    elif data.get("name") and isinstance(data.get("windows"), list):
+        record = {k: v for k, v in data.items() if k not in ("format", "version", "name")}
+        entries = [(str(data["name"]), record)]
+    if not entries:
+        raise ValueError("Nenhum layout encontrado no arquivo.")
+
+    store = load_store(path)
+    imported: list[str] = []
+    now = _now_iso()
+    for layout_name, record in entries:
+        clean = layout_name.strip()
+        if not clean or not isinstance(record.get("windows"), list):
+            continue
+        record = dict(record)
+        record.setdefault("created_at", now)
+        record["updated_at"] = now
+        record.setdefault("monitors", {})
+        store["layouts"][clean] = record
+        imported.append(clean)
+    if imported:
+        save_store(store, path)
+    return imported
+
+
 def update_window_field(
     layout_name: str,
     window_index: int,

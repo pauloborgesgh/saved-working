@@ -5,7 +5,7 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const DBUS_NAME = 'org.local.LayoutBridge';
 const DBUS_PATH = '/org/local/LayoutBridge';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 const DBUS_IFACE = `
 <node>
@@ -30,6 +30,10 @@ const DBUS_IFACE = `
       <arg type="b" direction="out" name="ok"/>
     </method>
     <method name="ActivateWindow">
+      <arg type="u" direction="in" name="id"/>
+      <arg type="b" direction="out" name="ok"/>
+    </method>
+    <method name="CloseWindow">
       <arg type="u" direction="in" name="id"/>
       <arg type="b" direction="out" name="ok"/>
     </method>
@@ -194,6 +198,19 @@ class LayoutBridgeService {
             return true;
         } catch (e) {
             console.error(`[LayoutBridge] PlaceWindow failed for ${id}: ${e}`);
+            return false;
+        }
+    }
+
+    CloseWindow(id) {
+        const w = this._findWindowById(id);
+        if (!w)
+            return false;
+        try {
+            w.delete(global.get_current_time());
+            return true;
+        } catch (e) {
+            console.error(`[LayoutBridge] CloseWindow failed for ${id}: ${e}`);
             return false;
         }
     }

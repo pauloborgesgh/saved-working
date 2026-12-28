@@ -289,6 +289,27 @@ def place_window(
         raise BridgeError(f"Falha ao posicionar janela {window_id}: {exc}") from exc
 
 
+def close_window(window_id: int) -> bool:
+    bus, Gio = _get_session_bus()
+    from gi.repository import GLib
+
+    try:
+        res = bus.call_sync(
+            DBUS_NAME,
+            DBUS_PATH,
+            DBUS_IFACE,
+            "CloseWindow",
+            GLib.Variant("(u)", (int(window_id),)),
+            GLib.VariantType("(b)"),
+            Gio.DBusCallFlags.NONE,
+            DBUS_TIMEOUT_MS,
+            None,
+        )
+        return bool(res.unpack()[0])
+    except Exception:
+        return False
+
+
 def activate_window(window_id: int) -> bool:
     bus, Gio = _get_session_bus()
     from gi.repository import GLib

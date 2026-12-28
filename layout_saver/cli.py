@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import shlex
 import sys
 import time
+from pathlib import Path
 
 from . import autostart, bridge, mapview, notify, restore, store
 from .apps import DesktopIndex, format_command, get_ancestor_pids, is_self_terminal_window
@@ -201,6 +203,7 @@ def _cmd_restore(args: argparse.Namespace) -> int:
             layout,
             always_launch=args.always_launch,
             wait_timeout=args.timeout,
+            close_others=args.close_others,
             on_progress=lambda msg: print(f"  {msg}"),
         )
     except BridgeError as exc:
@@ -267,6 +270,45 @@ def _cmd_map(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_export(args: argparse.Namespace) -> int:
+    try:
+        payload = store.export_payload(name=args.name, include_all=args.all)
+    except KeyError:
+        print(f"Layout '{args.name}' não encontrado.", file=sys.stderr)
+        return 1
+    if args.output:
+        out = Path(args.output)
+    elif args.all:
+        out = Path("layouts-backup.layout.json")
+    else:
+        safe = "".join(c if c.isalnum() or c in "-_ " else "_" for c in args.name)
+        out = Path(f"{safe.strip()}.layout.json")
+    out.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    what = "Todos os layouts" if args.all else f"Layout '{args.name}'"
+    print(f"{what} exportado(s) para {out}")
+    return 0
+
+
+def _cmd_import(args: argparse.Namespace) -> int:
+    path = Path(args.file)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"Erro ao ler '{args.file}': {exc}", file=sys.stderr)
+        return 1
+    existing = set(store.list_layouts())
+    try:
+        imported = store.import_payload(data)
+    except ValueError as exc:
+        print(f"Erro: {exc}", file=sys.stderr)
+        return 1
+    for name in imported:
+        suffix = " (substituído)" if name in existing else ""
+        print(f"  • {name}{suffix}")
+    print(f"{len(imported)} layout(s) importado(s).")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="layouts",
@@ -301,6 +343,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_res.add_argument("--always-launch", action="store_true", help="Abre novas instâncias em vez de reaproveitar.")
     p_res.add_argument("--timeout", type=float, default=20.0, help="Tempo máximo (s) aguardando apps abrirem.")
     p_res.add_argument("--delay", type=float, default=0.0, help="Aguarda N segundos antes de restaurar.")
+    p_res.add_argument("--close-others", action="store_true", help="Fecha janelas abertas que não estão no layout.")
 
     p_auto = sub.add_parser("autostart", help="Restaura um layout automaticamente no login.")
     p_auto.add_argument("name", nargs="?", help="Nome do layout (omita para ver o status).")
@@ -310,6 +353,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_map = sub.add_parser("map", help="Desenha um mapa ASCII dos monitores e janelas do layout.")
     p_map.add_argument("name", help="Nome do layout.")
+
+    p_exp = sub.add_parser("export", help="Exporta layout(s) para um arquivo JSON.")
+    p_exp.add_argument("name", nargs="?", help="Nome do layout (omita com --all).")
+    p_exp.add_argument("-o", "--output", help="Arquivo de destino (padrão: <nome>.layout.json).")
+    p_exp.add_argument("--all", action="store_true", help="Exporta todos os layouts.")
+
+    p_imp = sub.add_parser("import", help="Importa layout(s) de um arquivo JSON.")
+    p_imp.add_argument("file", help="Arquivo .json gerado por 'layouts export'.")
 
     return parser
 
@@ -336,5 +387,7 @@ def main(argv: list[str] | None = None) -> int:
         "restore": _cmd_restore,
         "autostart": _cmd_autostart,
         "map": _cmd_map,
+        "export": _cmd_export,
+        "import": _cmd_import,
     }
     return handlers[args.command](args)

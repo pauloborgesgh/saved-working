@@ -28,6 +28,8 @@ from layout_saver.store import (
     add_windows_to_layout,
     build_window_record,
     delete_layout,
+    export_payload,
+    import_payload,
     list_layouts,
     rename_layout,
     save_layout,
@@ -225,7 +227,7 @@ class TestReportSummary(unittest.TestCase):
         )
         self.assertEqual(
             report_summary(report),
-            "2 reposicionada(s), 1 aberta(s), 1 falha(s)",
+            "2 reposicionada(s), 1 aberta(s), 0 fechada(s), 1 falha(s)",
         )
 
 
@@ -259,6 +261,90 @@ class TestMapView(unittest.TestCase):
     def test_render_map_without_monitors(self) -> None:
         lines = render_map([], [{"app_name": "X"}], cols=40, rows=10)
         self.assertIn("nenhum monitor", "\n".join(lines))
+
+
+class TestExportImport(unittest.TestCase):
+    def _seed(self, path: Path) -> None:
+        mon = MonitorInfo(0, "eDP-1", "Tela", 0, 0, 1920, 1080, 1.0, True)
+        rec = build_window_record(
+            {
+                "app_id": "demo.desktop",
+                "app_name": "Demo",
+                "wm_class": "demo",
+                "title": "Demo",
+                "pid": 0,
+                "x": 0, "y": 0, "width": 800, "height": 600,
+                "monitor": 0, "workspace": 0,
+            },
+            [mon],
+            DesktopIndex(dirs=()),
+        )
+        save_layout("Trabalho", [rec], [mon], path=path)
+
+    def test_single_layout_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.json"
+            dst = Path(tmp) / "dst.json"
+            self._seed(src)
+            payload = export_payload("Trabalho", path=src)
+            self.assertEqual(payload["name"], "Trabalho")
+            self.assertEqual(payload["format"], "layout-saver")
+
+            names = import_payload(payload, path=dst)
+            self.assertEqual(names, ["Trabalho"])
+            imported = list_layouts(path=dst)["Trabalho"]
+            self.assertEqual(len(imported["windows"]), 1)
+            self.assertEqual(imported["windows"][0]["app_name"], "Demo")
+
+    def test_bulk_export_import(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.json"
+            dst = Path(tmp) / "dst.json"
+            self._seed(src)
+            payload = export_payload(include_all=True, path=src)
+            self.assertIn("layouts", payload)
+            names = import_payload(payload, path=dst)
+            self.assertEqual(names, ["Trabalho"])
+
+    def test_import_invalid_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                import_payload({"foo": "bar"}, path=Path(tmp) / "x.json")
+
+
+class TestCloseOthers(unittest.TestCase):
+    def test_close_others_skips_matched_and_self_terminal(self) -> None:
+        from layout_saver import restore as restore_mod
+
+        mon = MonitorInfo(0, "eDP-1", "Tela", 0, 0, 1920, 1080, 1.0, True)
+        layout = {
+            "windows": [
+                {
+                    "app_name": "AppA", "app_id": "a.desktop", "wm_class": "a",
+                    "title": "", "command": ["a"], "workspace": 0,
+                    "width": 100, "height": 100, "rel_x": 0, "rel_y": 0,
+                }
+            ]
+        }
+        live = [
+            {"id": 1, "app_id": "a.desktop", "app_name": "AppA", "pid": 100,
+             "x": 0, "y": 0, "width": 100, "height": 100, "workspace": 0},
+            {"id": 2, "app_id": "b.desktop", "app_name": "Extra", "pid": 200,
+             "x": 0, "y": 0, "width": 100, "height": 100, "workspace": 0},
+            {"id": 3, "app_id": "t.desktop", "app_name": "Terminal", "pid": 999,
+             "x": 0, "y": 0, "width": 100, "height": 100, "workspace": 0},
+        ]
+        with patch("layout_saver.bridge.list_monitors", return_value=[mon]), \
+             patch("layout_saver.bridge.list_windows", return_value=live), \
+             patch("layout_saver.bridge.place_window", return_value=True), \
+             patch("layout_saver.bridge.close_window", return_value=True) as mock_close, \
+             patch.object(restore_mod, "get_ancestor_pids", return_value={999}):
+            report = restore_mod.restore_layout(layout, close_others=True, wait_timeout=0.1)
+
+        mock_close.assert_called_once_with(2)
+        self.assertEqual(report.closed, ["Extra"])
+        self.assertEqual(report.repositioned, ["AppA"])
+        self.assertEqual(report.failed, [])
 
 
 if __name__ == "__main__":
