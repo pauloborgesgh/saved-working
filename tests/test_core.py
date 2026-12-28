@@ -8,10 +8,20 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from layout_saver.apps import DesktopIndex, clean_exec_line, parse_desktop_file
+from layout_saver.autostart import (
+    desktop_path,
+    install_autostart,
+    installed_layout,
+    remove_autostart,
+)
 from layout_saver.bridge import MonitorInfo, match_monitor_for_rect, try_enable_extension
+from layout_saver.mapview import monitors_from_layout, render_map
+from layout_saver.notify import send_notification
 from layout_saver.restore import (
+    RestoreReport,
     compute_target_rect,
     match_existing_windows,
+    report_summary,
     resolve_target_monitor,
 )
 from layout_saver.store import (
@@ -163,6 +173,92 @@ class TestBridgeAutoEnable(unittest.TestCase):
         mock_run.return_value = MagicMock(returncode=1)
         self.assertFalse(try_enable_extension())
         self.assertEqual(mock_run.call_count, 1)
+
+
+class TestAutostart(unittest.TestCase):
+    def test_install_status_remove_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            path = install_autostart("Trabalho", delay=8, directory=directory)
+            self.assertEqual(path, desktop_path(directory))
+            content = path.read_text(encoding="utf-8")
+            self.assertIn("Exec=layouts restore \"Trabalho\" --delay 8", content)
+            self.assertIn("X-LayoutSaver-Layout=Trabalho", content)
+            self.assertEqual(installed_layout(directory), "Trabalho")
+
+            install_autostart("Dev", always_launch=True, directory=directory)
+            self.assertEqual(installed_layout(directory), "Dev")
+            self.assertIn("--always-launch", path.read_text(encoding="utf-8"))
+
+            self.assertTrue(remove_autostart(directory))
+            self.assertIsNone(installed_layout(directory))
+            self.assertFalse(remove_autostart(directory))
+
+    def test_install_rejects_empty_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                install_autostart("   ", directory=Path(tmp))
+
+
+class TestNotify(unittest.TestCase):
+    @patch("layout_saver.notify.shutil.which", return_value=None)
+    def test_returns_false_without_notify_send(self, _which) -> None:
+        self.assertFalse(send_notification("t", "b"))
+
+    @patch("layout_saver.notify.subprocess.run")
+    @patch("layout_saver.notify.shutil.which", return_value="/usr/bin/notify-send")
+    def test_sends_desktop_notification(self, _which, mock_run) -> None:
+        mock_run.return_value = MagicMock(returncode=0)
+        self.assertTrue(send_notification("Layout 'X'", "1 aberta(s)"))
+        args = mock_run.call_args[0][0]
+        self.assertIn("notify-send", args[0])
+        self.assertIn("Layout 'X'", args)
+        self.assertIn("1 aberta(s)", args)
+
+
+class TestReportSummary(unittest.TestCase):
+    def test_report_summary_counts(self) -> None:
+        report = RestoreReport(
+            repositioned=["a", "b"],
+            launched=["c"],
+            failed=["d"],
+        )
+        self.assertEqual(
+            report_summary(report),
+            "2 reposicionada(s), 1 aberta(s), 1 falha(s)",
+        )
+
+
+class TestMapView(unittest.TestCase):
+    def setUp(self) -> None:
+        self.edp = MonitorInfo(0, "eDP-1", "Tela embutida", 0, 0, 1920, 1080, 1.0, True)
+        self.hdmi = MonitorInfo(1, "HDMI-1", 'LG 19"', 1920, 0, 1366, 768, 1.0, False)
+        self.monitors = [self.edp, self.hdmi]
+
+    def test_monitors_from_layout_roundtrip(self) -> None:
+        layout = {"monitors": {m.connector: m.to_dict() for m in self.monitors}}
+        restored = monitors_from_layout(layout)
+        self.assertEqual([m.connector for m in restored], ["eDP-1", "HDMI-1"])
+        self.assertEqual(restored[0].width, 1920)
+        self.assertTrue(restored[0].primary)
+
+    def test_render_map_draws_monitors_and_windows(self) -> None:
+        windows = [
+            {"app_name": "Firefox", "x": 100, "y": 100, "width": 800, "height": 600},
+            {"app_name": "Terminal", "x": 2000, "y": 100, "width": 800, "height": 600},
+        ]
+        lines = render_map(self.monitors, windows, cols=80, rows=24)
+        self.assertEqual(len(lines), 24)
+        self.assertTrue(all(len(line) == 80 for line in lines))
+        joined = "\n".join(lines)
+        self.assertIn("eDP-1", joined)
+        self.assertIn("HDMI-1", joined)
+        self.assertIn("Firefox", joined)
+        self.assertIn("Terminal", joined)
+
+    def test_render_map_without_monitors(self) -> None:
+        lines = render_map([], [{"app_name": "X"}], cols=40, rows=10)
+        self.assertIn("nenhum monitor", "\n".join(lines))
 
 
 if __name__ == "__main__":

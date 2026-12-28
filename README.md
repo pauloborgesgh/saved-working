@@ -26,6 +26,9 @@ Utilitário de terminal para gravar, listar em menu interativo (TUI) e restaurar
 - Salvar posições de janelas em múltiplos monitores
 - Restaurar layouts automaticamente (reposiciona janelas abertas e lança apps que faltam)
 - Interface interativa no terminal (TUI) para gerenciar layouts
+- Mapa visual ASCII dos monitores e janelas (`layouts map` ou tecla `m` no TUI)
+- Restauração automática no login (`layouts autostart`)
+- Notificação desktop ao concluir a restauração
 - Suporte a GNOME Shell 49/50 em Wayland e X11
 - Extensão local para D-Bus bridge (sem dependências externas)
 - Filtro por aplicativo/título ao adicionar janelas
@@ -113,7 +116,17 @@ layouts add-cmd "Trabalho" \
 
 # Restaura sempre abrindo novas instâncias
 layouts restore "Trabalho" --always-launch
+
+# Mapa visual ASCII dos monitores e janelas do layout
+layouts map "Trabalho"
+
+# Restaurar automaticamente no login
+layouts autostart "Trabalho"
+layouts autostart            # mostra se há autostart configurado
+layouts autostart --remove   # desativa
 ```
+
+> 💡 Ao terminar um `restore`, o Layout Saver envia uma **notificação desktop** com o resumo (X reposicionadas, Y abertas, Z falhas). O autostart aguarda 8s após o login por padrão (`--delay` ajusta isso) para dar tempo do GNOME carregar a extensão.
 
 ## 🎮 Interface TUI
 
@@ -128,6 +141,7 @@ Quando você executa `layouts` sem argumentos, abre uma interface interativa:
 | `s` | Salvar layout atual |
 | `a` | Selecionar apps abertos agora e adicionar ao grupo (`g` troca grupo, `c` add manual) |
 | `v` | Ver janelas abertas agora (agrupadas por monitor) |
+| `m` | Mapa visual ASCII dos monitores e janelas do layout |
 | `e` | Editar grupo (`Enter` comando, `a` add abertos, `n` novo manual, `m` monitor, `x` remover) |
 | `n` | Renomear layout selecionado |
 | `d` | Excluir layout selecionado |
@@ -196,8 +210,11 @@ layout-saver/
 │   └── metadata.json   # Metadados (UUID, versão, shell-version)
 ├── layout_saver/       # Código Python
 │   ├── apps.py         # Indexação de apps .desktop
+│   ├── autostart.py    # Restauração automática no login
 │   ├── bridge.py       # Comunicação D-Bus com extensão
 │   ├── cli.py          # Interface de linha de comando
+│   ├── mapview.py      # Mapa ASCII dos monitores/janelas
+│   ├── notify.py       # Notificações desktop (notify-send)
 │   ├── restore.py      # Lógica de restauração de janelas
 │   ├── store.py        # Armazenamento (JSON)
 │   └── tui.py          # Interface interativa (TUI)

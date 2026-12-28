@@ -6,7 +6,7 @@ import curses
 import shlex
 from typing import Any
 
-from . import bridge, restore, store
+from . import bridge, mapview, notify, restore, store
 from .apps import DesktopIndex, format_command, get_ancestor_pids, is_self_terminal_window
 from .bridge import BridgeError, MonitorInfo
 
@@ -150,7 +150,7 @@ class LayoutTUI:
             "err": self._c(3),
         }.get(self.status_kind, 0)
         _safe_addstr(self.stdscr, footer_y, 1, _trunc(self.status_msg, w - 2), w - 2, status_attr)
-        keys = "[↑↓] Nav  [Enter/r] Restaurar  [c] Novo grupo  [s] Salvar  [a] Add  [v] Abertas  [e] Editar  [n] Renomear  [d] Excluir  [q] Sair"
+        keys = "[↑↓] Nav  [Enter/r] Restaurar  [c] Novo grupo  [s] Salvar  [a] Add  [v] Abertas  [m] Mapa  [e] Editar  [n] Renomear  [d] Excluir  [q] Sair"
         _safe_addstr(self.stdscr, h - 1, 1, _trunc(keys, w - 2), w - 2, self._c(1))
 
         body_top = 3
@@ -403,6 +403,11 @@ class LayoutTUI:
             summary = ", ".join(parts) if parts else "nenhuma janela processada"
             kind = "warn" if report.failed else "ok"
             self.set_status(f"'{name}': {summary}.", kind)
+            notify.send_notification(
+                f"Layout '{name}'",
+                summary,
+                urgency="critical" if report.failed else "normal",
+            )
         except Exception as exc:
             self.set_status(f"Erro ao restaurar '{name}': {exc}", "err")
 
@@ -492,6 +497,38 @@ class LayoutTUI:
                 self._action_save()
                 return
             elif ch in ("\x1b", "q", "v", "\n", "\r"):
+                return
+
+    def _action_view_map(self) -> None:
+        if not self.layout_names:
+            return
+        name = self.layout_names[self.selected]
+        layout = self.layouts.get(name) or store.list_layouts().get(name) or {}
+        monitors = mapview.monitors_from_layout(layout) or self.monitors
+        windows = layout.get("windows", [])
+
+        while True:
+            body_top, body_bottom, h, w = self._draw_chrome()
+            cols = w - 2
+            rows = max(4, body_bottom - body_top)
+            lines = mapview.render_map(monitors, windows, cols, rows)
+            _safe_addstr(
+                self.stdscr,
+                body_top,
+                1,
+                f"MAPA DO LAYOUT — {name}  ({len(windows)} janela(s))  [Esc/q/Enter] Voltar",
+                w - 2,
+                self._c(1, curses.A_BOLD),
+            )
+            for i, line in enumerate(lines):
+                y = body_top + 2 + i
+                if y > body_bottom:
+                    break
+                _safe_addstr(self.stdscr, y, 1, line, cols, 0)
+            _safe_addstr(self.stdscr, h - 1, 1, _trunc("[Esc/q/Enter] Voltar", w - 2), w - 2, self._c(1))
+            self.stdscr.refresh()
+            ch = self.stdscr.get_wch()
+            if ch in ("\x1b", "q", "\n", "\r", curses.KEY_ENTER):
                 return
 
     def _action_edit_apps(self) -> None:
@@ -880,6 +917,8 @@ class LayoutTUI:
                 self._action_pick_and_add_open(target_layout=dest)
             elif ch == "v":
                 self._action_view_current()
+            elif ch == "m":
+                self._action_view_map()
             elif ch == "e":
                 self._action_edit_apps()
             elif ch == "n":

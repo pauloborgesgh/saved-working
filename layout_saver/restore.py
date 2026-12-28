@@ -148,6 +148,15 @@ def _apply_placement(
     )
 
 
+def report_summary(report: RestoreReport) -> str:
+    """Resumo textual do resultado da restauração, ex.: '3 reposicionada(s), 2 aberta(s), 1 falha(s)'."""
+    return (
+        f"{len(report.repositioned)} reposicionada(s), "
+        f"{len(report.launched)} aberta(s), "
+        f"{len(report.failed)} falha(s)"
+    )
+
+
 def restore_layout(
     layout: dict[str, Any],
     always_launch: bool = False,

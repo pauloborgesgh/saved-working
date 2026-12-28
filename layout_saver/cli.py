@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import shlex
 import sys
+import time
 
-from . import bridge, restore, store
+from . import autostart, bridge, mapview, notify, restore, store
 from .apps import DesktopIndex, format_command, get_ancestor_pids, is_self_terminal_window
 from .bridge import BridgeError
 
@@ -192,6 +194,8 @@ def _cmd_restore(args: argparse.Namespace) -> int:
     if not layout:
         print(f"Layout '{args.name}' não encontrado.", file=sys.stderr)
         return 1
+    if args.delay > 0:
+        time.sleep(args.delay)
     try:
         report = restore.restore_layout(
             layout,
@@ -203,13 +207,64 @@ def _cmd_restore(args: argparse.Namespace) -> int:
         print(f"Erro: {exc}", file=sys.stderr)
         return 1
 
-    print(
-        f"Concluído: {len(report.repositioned)} reposicionada(s), "
-        f"{len(report.launched)} aberta(s), {len(report.failed)} falha(s)."
-    )
+    summary = restore.report_summary(report)
+    print(f"Concluído: {summary}.")
     for fail in report.failed:
         print(f"  ! {fail}")
+    notify.send_notification(
+        f"Layout '{args.name}'",
+        summary,
+        urgency="critical" if report.failed else "normal",
+    )
     return 0 if not report.failed else 2
+
+
+def _cmd_autostart(args: argparse.Namespace) -> int:
+    if args.remove:
+        if autostart.remove_autostart():
+            print("Restauração automática no login removida.")
+        else:
+            print("Nenhuma entrada de autostart encontrada.")
+        return 0
+    if not args.name:
+        current = autostart.installed_layout()
+        if current:
+            print(f"Autostart ativo: layout '{current}' será restaurado no login.")
+            print(f"  Arquivo: {autostart.desktop_path()}")
+        else:
+            print("Autostart não configurado. Use: layouts autostart <nome>")
+        return 0
+    if args.name not in store.list_layouts():
+        print(f"Layout '{args.name}' não encontrado.", file=sys.stderr)
+        return 1
+    path = autostart.install_autostart(
+        args.name,
+        delay=args.delay,
+        always_launch=args.always_launch,
+    )
+    print(f"Autostart configurado: '{args.name}' será restaurado no login.")
+    print(f"  Arquivo: {path}")
+    print("  Para remover: layouts autostart --remove")
+    return 0
+
+
+def _cmd_map(args: argparse.Namespace) -> int:
+    layout = store.list_layouts().get(args.name)
+    if not layout:
+        print(f"Layout '{args.name}' não encontrado.", file=sys.stderr)
+        return 1
+    monitors = mapview.monitors_from_layout(layout)
+    if not monitors:
+        try:
+            monitors = bridge.list_monitors()
+        except BridgeError:
+            monitors = []
+    size = shutil.get_terminal_size((100, 30))
+    lines = mapview.render_map(monitors, layout.get("windows", []), size.columns - 2, min(24, size.lines - 4))
+    print(f"Mapa do layout '{args.name}':")
+    for line in lines:
+        print(line.rstrip())
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -245,6 +300,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_res.add_argument("name", help="Nome do layout.")
     p_res.add_argument("--always-launch", action="store_true", help="Abre novas instâncias em vez de reaproveitar.")
     p_res.add_argument("--timeout", type=float, default=20.0, help="Tempo máximo (s) aguardando apps abrirem.")
+    p_res.add_argument("--delay", type=float, default=0.0, help="Aguarda N segundos antes de restaurar.")
+
+    p_auto = sub.add_parser("autostart", help="Restaura um layout automaticamente no login.")
+    p_auto.add_argument("name", nargs="?", help="Nome do layout (omita para ver o status).")
+    p_auto.add_argument("--remove", action="store_true", help="Remove a restauração automática.")
+    p_auto.add_argument("--always-launch", action="store_true", help="Sempre abrir novas instâncias no login.")
+    p_auto.add_argument("--delay", type=float, default=8.0, help="Segundos de espera antes de restaurar (padrão: 8).")
+
+    p_map = sub.add_parser("map", help="Desenha um mapa ASCII dos monitores e janelas do layout.")
+    p_map.add_argument("name", help="Nome do layout.")
 
     return parser
 
@@ -269,5 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         "add": _cmd_add,
         "add-cmd": _cmd_add_cmd,
         "restore": _cmd_restore,
+        "autostart": _cmd_autostart,
+        "map": _cmd_map,
     }
     return handlers[args.command](args)
