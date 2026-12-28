@@ -76,6 +76,28 @@ def _group_by_monitor(windows: list[dict[str, Any]]) -> list[tuple[str, list[dic
     return [(label, items, conn) for label, (items, conn) in ((l, groups[l]) for l in order)]
 
 
+def _monitor_of_window(w: dict[str, Any], mons: list[MonitorInfo]) -> MonitorInfo | None:
+    """Monitor da janela viva: índice 'monitor' ou contenção do centro."""
+    idx = w.get("monitor")
+    if idx is not None:
+        try:
+            idx_i = int(idx)
+        except (TypeError, ValueError):
+            idx_i = -1
+        for m in mons:
+            if m.index == idx_i:
+                return m
+    try:
+        cx = float(w.get("x", 0)) + float(w.get("width", 0)) / 2.0
+        cy = float(w.get("y", 0)) + float(w.get("height", 0)) / 2.0
+    except (TypeError, ValueError):
+        return None
+    for m in mons:
+        if m.x <= cx < m.x + m.width and m.y <= cy < m.y + m.height:
+            return m
+    return None
+
+
 class LayoutTUI:
     _MONITOR_PALETTE = (1, 6, 4, 2, 7, 8, 3)
 
@@ -90,8 +112,6 @@ class LayoutTUI:
         self.selected = 0
         self.status_msg = "Pronto. Use as setas e os atalhos abaixo."
         self.status_kind = "info"  # info | ok | warn | err | prog
-        self._map_sel: str | None = None
-        self._map_since = 0.0
         self._live_windows: list[dict[str, Any]] = []
         self._live_monitors: list[MonitorInfo] = []
         self._live_ts = 0.0
@@ -362,26 +382,9 @@ class LayoutTUI:
             )
             _safe_addstr(self.stdscr, body_top + 1, right_x, _trunc(stats, right_w), right_w, curses.A_DIM)
 
-            # Mapa ao vivo: monitores reais + janelas abertas nas posições atuais.
+            # Mapa ao vivo: uma caixa por monitor com o que está aberto agora.
             map_top = body_top + 3
-            map_rows = max(4, body_bottom - map_top)  # última linha = dicas
-            if live:
-                cells = mapview.render_map_cells(live_monitors, live, right_w, map_rows)
-            elif windows:
-                cells = mapview.render_map_cells(map_monitors, windows, right_w, map_rows)
-            else:
-                cells = []
-            if cells:
-                # Reveal rápido (~0.5s) sempre que o layout selecionado muda.
-                if sel_name != self._map_sel:
-                    self._map_sel = sel_name
-                    self._map_since = now
-                reveal = -1
-                if now - self._map_since < 0.5:
-                    reveal = min(len(cells), int((now - self._map_since) / 0.5 * len(cells)) + 1)
-                self._draw_map_cells(cells, right_x, map_top, map_rows, reveal=reveal)
-            else:
-                _safe_addstr(self.stdscr, map_top, right_x, "(nada aberto no momento)", right_w, curses.A_DIM)
+            self._draw_live_map(map_top, body_bottom - 1, right_x, right_w)
 
             # Dicas na última linha do painel.
             hint = "[m] mapa do layout salvo  •  [e] editar apps  •  [v] janelas abertas"
@@ -671,6 +674,82 @@ class LayoutTUI:
                 return
             elif ch in ("\x1b", "q", "v", "\n", "\r"):
                 return
+
+    def _draw_live_map(self, top: int, bottom: int, x0: int, w: int) -> None:
+        """Desenha uma caixa por monitor com as janelas abertas naquele monitor."""
+        mons = [m for m in (self._live_monitors or self.monitors) if m.width > 0 and m.height > 0]
+        if not mons:
+            _safe_addstr(self.stdscr, top, x0, "(nenhum monitor detectado)", w, curses.A_DIM)
+            return
+
+        # Agrupa monitores em faixas horizontais (faixas de y sobrepostas).
+        bands: list[list[MonitorInfo]] = []
+        for m in sorted(mons, key=lambda m: (m.y, m.x)):
+            for band in bands:
+                if any(not (m.y + m.height <= b.y or b.y + b.height <= m.y) for b in band):
+                    band.append(m)
+                    break
+            else:
+                bands.append([m])
+
+        # Distribui as janelas por monitor.
+        grouped: dict[int, list[dict[str, Any]]] = {id(m): [] for m in mons}
+        for win in self._live_windows:
+            mon = _monitor_of_window(win, mons)
+            if mon is not None:
+                grouped[id(mon)].append(win)
+        for items in grouped.values():
+            items.sort(key=lambda wi: (int(wi.get("y", 0)), int(wi.get("x", 0))))
+
+        y = top
+        remaining_bands = len(bands)
+        for band in bands:
+            band_h = max(3, (bottom - y + 1) // remaining_bands)
+            remaining_bands -= 1
+            bx = x0
+            bw = max(10, w // len(band))
+            for m in sorted(band, key=lambda m: m.x):
+                self._draw_monitor_box(bx, y, bw, band_h, m, grouped[id(m)])
+                bx += bw
+            y += band_h
+
+    def _draw_monitor_box(
+        self,
+        x: int,
+        y: int,
+        w: int,
+        h: int,
+        mon: MonitorInfo,
+        wins: list[dict[str, Any]],
+    ) -> None:
+        pair = self._monitor_pair(mon.connector, mon.name)
+        c = self._c(pair)
+        # Moldura
+        _safe_addstr(self.stdscr, y, x, "┌" + "─" * max(0, w - 2) + "┐", w, c)
+        for ry in range(y + 1, y + h - 1):
+            _safe_addstr(self.stdscr, ry, x, "│", 1, c)
+            _safe_addstr(self.stdscr, ry, x + w - 1, "│", 1, c)
+        _safe_addstr(self.stdscr, y + h - 1, x, "└" + "─" * max(0, w - 2) + "┘", w, c)
+        if h < 5 or w < 12:
+            return
+        # Cabeçalho do monitor
+        label = f"{mon.connector} — {mon.name}".strip(" —")
+        _safe_addstr(self.stdscr, y + 1, x + 2, _trunc(label, w - 4), w - 4, self._c(pair, curses.A_BOLD))
+        # Lista de janelas abertas
+        iy = y + 2
+        room = y + h - 2 - iy
+        for i, win in enumerate(wins[: max(0, room)]):
+            name = win.get("app_name") or win.get("title") or "Janela"
+            badges = _state_badges(win)
+            line = f" • {name}" + (f"  {badges}" if badges else "")
+            _safe_addstr(self.stdscr, iy + i, x + 1, _trunc(line, w - 2), w - 2, c)
+        if not wins:
+            _safe_addstr(self.stdscr, iy, x + 1, " (vazio)", w - 2, curses.A_DIM)
+        elif len(wins) > room:
+            _safe_addstr(
+                self.stdscr, iy + max(0, room) - 1, x + 1,
+                f" • +{len(wins) - max(0, room)} mais...", w - 2, curses.A_DIM,
+            )
 
     def _cell_attr(self, tag: str) -> int:
         """Atributo curses para uma tag de célula do mapa (mon:/win:/mlbl:/wlbl:)."""
