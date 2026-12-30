@@ -39,13 +39,28 @@ def run_checks() -> list[tuple[str, str]]:
     checks.append(("ok" if sys.version_info >= (3, 10) else "err", f"Python {ver} (mínimo 3.10)"))
 
     linux = sys.platform.startswith("linux")
+    supported = linux or sys.platform == "win32"
     checks.append((
-        "ok" if linux else "warn",
-        f"Plataforma: {sys.platform}" + ("" if linux else " — janelas só no GNOME/Wayland (Linux)"),
+        "ok" if supported else "warn",
+        f"Plataforma: {sys.platform}" + ("" if supported else " — janelas só no GNOME/Wayland (Linux) ou Windows"),
     ))
 
-    if not linux:
-        checks.append(("warn", "Gerenciamento de janelas indisponível: requer GNOME Shell + Wayland"))
+    if not linux and sys.platform == "win32":
+        checks.append(("info", "Backend Windows: user32 via ctypes (sem extensão)"))
+        try:
+            info = bridge.ping()
+            checks.append(("ok", f"Backend Windows ativo (v{info.get('version', '?')})"))
+        except BridgeError as exc:
+            checks.append(("err", f"Backend Windows: {exc}"))
+        try:
+            monitors = bridge.list_monitors()
+            names = ", ".join(m.connector for m in monitors) or "nenhum"
+            checks.append(("ok" if monitors else "warn", f"Monitores ({len(monitors)}): {names}"))
+        except BridgeError as exc:
+            checks.append(("err", f"Monitores: {exc}"))
+        checks.append(("info", "Notificações desktop não suportadas no Windows"))
+    elif not linux:
+        checks.append(("warn", "Gerenciamento de janelas indisponível: requer GNOME/Wayland ou Windows"))
         checks.append(("info", "notify-send não se aplica neste sistema"))
     else:
         # PyGObject

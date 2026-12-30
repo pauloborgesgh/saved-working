@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -248,12 +249,15 @@ def restore_layout(
             continue
         notify(f"Abrindo {label}...")
         try:
+            popen_kwargs: dict[str, Any] = {}
+            if sys.platform != "win32":
+                popen_kwargs["start_new_session"] = True
             subprocess.Popen(
                 cmd,
-                start_new_session=True,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                **popen_kwargs,
             )
             pending.append(saved)
         except Exception as exc:

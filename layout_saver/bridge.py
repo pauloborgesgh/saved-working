@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -89,6 +90,9 @@ def try_enable_extension() -> bool:
 
 
 def ping(*, auto_enable: bool = True) -> dict[str, Any]:
+    if sys.platform == "win32":
+        from . import winbackend
+        return winbackend.ping()
     bus, Gio = _get_session_bus()
     from gi.repository import GLib
 
@@ -122,6 +126,9 @@ def ping(*, auto_enable: bool = True) -> dict[str, Any]:
 
 
 def list_monitors() -> list[MonitorInfo]:
+    if sys.platform == "win32":
+        from . import winbackend
+        return winbackend.list_monitors()
     bus, Gio = _get_session_bus()
     try:
         res = bus.call_sync(
@@ -211,6 +218,9 @@ def match_monitor_for_rect(
 
 
 def list_windows(*, auto_enable: bool = True) -> list[dict[str, Any]]:
+    if sys.platform == "win32":
+        from . import winbackend
+        return winbackend.list_windows()
     bus, Gio = _get_session_bus()
     from gi.repository import GLib
 
@@ -254,6 +264,13 @@ def place_window(
     workspace: int = 0,
     monitor: int = -1,
 ) -> bool:
+    if sys.platform == "win32":
+        from . import winbackend
+        return winbackend.place_window(
+            window_id=window_id, x=x, y=y, width=width, height=height,
+            maximized=maximized, minimized=minimized, fullscreen=fullscreen,
+            workspace=workspace, monitor=monitor,
+        )
     bus, Gio = _get_session_bus()
     from gi.repository import GLib
 
@@ -290,6 +307,9 @@ def place_window(
 
 
 def close_window(window_id: int) -> bool:
+    if sys.platform == "win32":
+        from . import winbackend
+        return winbackend.close_window(window_id)
     bus, Gio = _get_session_bus()
     from gi.repository import GLib
 
@@ -311,6 +331,9 @@ def close_window(window_id: int) -> bool:
 
 
 def activate_window(window_id: int) -> bool:
+    if sys.platform == "win32":
+        from . import winbackend
+        return winbackend.activate_window(window_id)
     bus, Gio = _get_session_bus()
     from gi.repository import GLib
 

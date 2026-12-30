@@ -143,7 +143,10 @@ def _cmd_add_cmd(args: argparse.Namespace) -> int:
         monitors = []
 
     try:
-        argv = shlex.split(args.cmd)
+        if sys.platform == "win32":
+            argv = [p.strip('"') for p in shlex.split(args.cmd, posix=False)]
+        else:
+            argv = shlex.split(args.cmd)
     except ValueError as exc:
         print(f"Erro no comando: {exc}", file=sys.stderr)
         return 1
@@ -256,8 +259,8 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
 
 
 def _cmd_autostart(args: argparse.Namespace) -> int:
-    if sys.platform != "linux":
-        print("Aviso: autostart via .desktop só funciona no Linux (GNOME).", file=sys.stderr)
+    if sys.platform not in ("linux", "win32"):
+        print("Aviso: autostart só é suportado em Linux (GNOME) e Windows.", file=sys.stderr)
     if args.remove:
         if autostart.remove_autostart():
             print("Restauração automática no login removida.")

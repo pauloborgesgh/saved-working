@@ -4,7 +4,7 @@
   <img src="https://raw.githubusercontent.com/pauloborgesgh/saved-working/main/image_layout.png" alt="Layout Saver — janelas organizadas em múltiplos monitores" width="85%">
 </p>
 
-Utilitário de terminal para gravar, listar em menu interativo (TUI) e restaurar aplicativos e posições em múltiplos monitores no **Ubuntu / GNOME Shell (49/50, Wayland ou X11)**.
+Utilitário de terminal para gravar, listar em menu interativo (TUI) e restaurar aplicativos e posições em múltiplos monitores no **Linux (GNOME Shell 49/50, Wayland ou X11)** e no **Windows** (backend nativo via `user32`).
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -51,18 +51,29 @@ Utilitário de terminal para gravar, listar em menu interativo (TUI) e restaurar
 sudo apt install python3 python3-gi gir1.2-glib-2.0
 ```
 
-### Outros sistemas (Windows, macOS)
+### Windows
 
-O gerenciamento de janelas depende da extensão GNOME Shell + D-Bus/Mutter, então
-**só funciona no Linux (GNOME/Wayland)**. No Windows o pacote instala e os
-comandos de armazenamento funcionam (`export`, `import`, `map`, `list`), com o
-banco de dados em `%APPDATA%\layout-saver\layouts.json`; a interface interativa
-requer `pip install windows-curses` e fica sem controle de janelas. `layouts doctor`
-avisa sobre a plataforma automaticamente.
+No Windows o gerenciamento de janelas usa um backend nativo via `user32.dll`
+(`ctypes`, **sem dependências extras**): listar monitores/janelas, reposicionar,
+maximizar, minimizar, fechar e trazer para frente funcionam da mesma forma.
+Não é necessária nenhuma extensão — o `layouts` funciona direto.
 
 ```powershell
 pip install .
+# TUI opcional (recomendado):
+pip install windows-curses
 ```
+
+Limitações do backend Windows: nomes de monitores são os dispositivos de vídeo
+(`DISPLAY1`, `DISPLAY2`...), workspaces Virtuais do Windows não são detectados
+(tudo é tratado como workspace 0) e não há notificações desktop. O autostart usa
+a pasta **Startup** do usuário (`%APPDATA%\...\Startup\layout-saver-restore.bat`).
+Os layouts ficam em `%APPDATA%\layout-saver\layouts.json`.
+
+### macOS e outros
+
+Fora do Linux e do Windows, apenas os comandos de armazenamento funcionam
+(`export`, `import`, `map`, `list`); `layouts doctor` avisa sobre a plataforma.
 
 ## 🚀 Instalação
 

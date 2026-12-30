@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from layout_saver.apps import DesktopIndex, clean_exec_line, parse_desktop_file
+from layout_saver.apps import DesktopIndex, clean_exec_line, parse_desktop_file, resolve_app_info
 from layout_saver.autostart import (
     desktop_path,
     install_autostart,
@@ -453,6 +453,52 @@ class TestDoctor(unittest.TestCase):
     def test_extension_error_is_reported(self, _mon, _ping) -> None:
         errs = [m for lvl, m in run_checks() if lvl == "err"]
         self.assertTrue(any("Extensão" in m for m in errs))
+
+
+class TestWindowsBackend(unittest.TestCase):
+    def test_winbackend_importable_off_windows(self) -> None:
+        from layout_saver import winbackend
+        with self.assertRaises(BridgeError):
+            winbackend.ping()
+
+    def test_autostart_win32_writes_bat(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            with patch("sys.platform", "win32"):
+                path = install_autostart("Trabalho", delay=5, directory=directory)
+                self.assertTrue(path.name.endswith(".bat"))
+                content = path.read_text(encoding="utf-8")
+                self.assertIn('-m layout_saver restore "Trabalho" --delay 5', content)
+                self.assertIn("X-LayoutSaver-Layout=Trabalho", content)
+                self.assertEqual(installed_layout(directory), "Trabalho")
+                self.assertTrue(remove_autostart(directory))
+                self.assertIsNone(installed_layout(directory))
+
+    def test_desktop_path_win32_uses_startup_folder(self) -> None:
+        with patch("sys.platform", "win32"), patch.dict(
+            "os.environ", {"APPDATA": r"C:\Users\x\AppData\Roaming"}
+        ):
+            p = desktop_path()
+            self.assertIn("Startup", str(p))
+            self.assertTrue(p.name.endswith(".bat"))
+
+    def test_resolve_app_info_win32_uses_exe(self) -> None:
+        from layout_saver import winbackend
+        window = {
+            "app_id": "notepad.exe",
+            "gtk_app_id": "",
+            "wm_class": "Notepad",
+            "app_name": "Notepad",
+            "title": "Sem título",
+            "pid": 1234,
+        }
+        with patch("sys.platform", "win32"), patch.object(
+            winbackend, "exe_path_from_pid", return_value=r"C:\Windows\notepad.exe"
+        ):
+            name, cmd, src = resolve_app_info(window, DesktopIndex(dirs=()))
+        self.assertEqual(src, "win32")
+        self.assertEqual(name, "Notepad")
+        self.assertEqual(cmd, [r"C:\Windows\notepad.exe"])
 
 
 if __name__ == "__main__":

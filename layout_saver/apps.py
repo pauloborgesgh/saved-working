@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -197,6 +198,14 @@ def resolve_app_info(window: dict[str, Any], index: DesktopIndex | None = None) 
         name = raw_app_name or entry.name
         return name, list(entry.exec_cmd), "desktop"
 
+    if sys.platform == "win32":
+        from . import winbackend
+        exe = winbackend.exe_path_from_pid(pid)
+        name = raw_app_name or wm_class or title or (Path(exe).stem if exe else "Aplicativo desconhecido")
+        if exe:
+            return name, [exe], "win32"
+        return name, [], "none"
+
     cmd = cmdline_from_pid(pid)
     name = raw_app_name or wm_class or title or (Path(cmd[0]).name if cmd else "Aplicativo desconhecido")
     if cmd:
@@ -206,6 +215,12 @@ def resolve_app_info(window: dict[str, Any], index: DesktopIndex | None = None) 
 
 def get_ancestor_pids() -> set[int]:
     """Retorna PIDs do processo atual e seus ancestrais (para identificar o próprio terminal)."""
+    if sys.platform == "win32":
+        try:
+            from . import winbackend
+            return winbackend.ancestor_pids()
+        except Exception:
+            return {os.getpid()}
     pids: set[int] = {os.getpid()}
     try:
         import psutil
