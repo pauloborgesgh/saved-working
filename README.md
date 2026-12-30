@@ -51,6 +51,19 @@ Utilitário de terminal para gravar, listar em menu interativo (TUI) e restaurar
 sudo apt install python3 python3-gi gir1.2-glib-2.0
 ```
 
+### Outros sistemas (Windows, macOS)
+
+O gerenciamento de janelas depende da extensão GNOME Shell + D-Bus/Mutter, então
+**só funciona no Linux (GNOME/Wayland)**. No Windows o pacote instala e os
+comandos de armazenamento funcionam (`export`, `import`, `map`, `list`), com o
+banco de dados em `%APPDATA%\layout-saver\layouts.json`; a interface interativa
+requer `pip install windows-curses` e fica sem controle de janelas. `layouts doctor`
+avisa sobre a plataforma automaticamente.
+
+```powershell
+pip install .
+```
+
 ## 🚀 Instalação
 
 ### Método 1: Instalação com links (recomendado para desenvolvimento)

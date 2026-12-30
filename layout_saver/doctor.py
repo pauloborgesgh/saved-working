@@ -38,42 +38,52 @@ def run_checks() -> list[tuple[str, str]]:
     ver = sys.version.split()[0]
     checks.append(("ok" if sys.version_info >= (3, 10) else "err", f"Python {ver} (mínimo 3.10)"))
 
-    # PyGObject
-    try:
-        import gi  # noqa: F401
-        from gi.repository import Gio, GLib  # noqa: F401
+    linux = sys.platform.startswith("linux")
+    checks.append((
+        "ok" if linux else "warn",
+        f"Plataforma: {sys.platform}" + ("" if linux else " — janelas só no GNOME/Wayland (Linux)"),
+    ))
 
-        checks.append(("ok", "PyGObject (gi) disponível"))
-    except Exception:
-        checks.append(("err", "PyGObject não encontrado — instale: sudo apt install python3-gi gir1.2-glib-2.0"))
-
-    # GNOME Shell
-    gnome_ver = _gnome_shell_version()
-    if gnome_ver is None:
-        checks.append(("warn", "gnome-shell não encontrado no PATH (esperado apenas em GNOME)"))
+    if not linux:
+        checks.append(("warn", "Gerenciamento de janelas indisponível: requer GNOME Shell + Wayland"))
+        checks.append(("info", "notify-send não se aplica neste sistema"))
     else:
-        checks.append(("ok", f"GNOME Shell: {gnome_ver}"))
+        # PyGObject
+        try:
+            import gi  # noqa: F401
+            from gi.repository import Gio, GLib  # noqa: F401
 
-    # Extensão D-Bus
-    try:
-        info = bridge.ping()
-        checks.append(("ok", f"Extensão layout-bridge@local ativa (v{info.get('version', '?')})"))
-    except BridgeError as exc:
-        checks.append(("err", f"Extensão inativa — {exc}"))
+            checks.append(("ok", "PyGObject (gi) disponível"))
+        except Exception:
+            checks.append(("err", "PyGObject não encontrado — instale: sudo apt install python3-gi gir1.2-glib-2.0"))
 
-    # Monitores
-    try:
-        monitors = bridge.list_monitors()
-        names = ", ".join(m.connector for m in monitors) or "nenhum"
-        checks.append(("ok" if monitors else "warn", f"Monitores ({len(monitors)}): {names}"))
-    except BridgeError as exc:
-        checks.append(("err", f"Monitores: {exc}"))
+        # GNOME Shell
+        gnome_ver = _gnome_shell_version()
+        if gnome_ver is None:
+            checks.append(("warn", "gnome-shell não encontrado no PATH (esperado apenas em GNOME)"))
+        else:
+            checks.append(("ok", f"GNOME Shell: {gnome_ver}"))
 
-    # notify-send (opcional)
-    checks.append(
-        ("ok" if shutil.which("notify-send") else "warn",
-         "notify-send disponível" if shutil.which("notify-send") else "notify-send ausente — notificações desativadas")
-    )
+        # Extensão D-Bus
+        try:
+            info = bridge.ping()
+            checks.append(("ok", f"Extensão layout-bridge@local ativa (v{info.get('version', '?')})"))
+        except BridgeError as exc:
+            checks.append(("err", f"Extensão inativa — {exc}"))
+
+        # Monitores
+        try:
+            monitors = bridge.list_monitors()
+            names = ", ".join(m.connector for m in monitors) or "nenhum"
+            checks.append(("ok" if monitors else "warn", f"Monitores ({len(monitors)}): {names}"))
+        except BridgeError as exc:
+            checks.append(("err", f"Monitores: {exc}"))
+
+        # notify-send (opcional)
+        checks.append(
+            ("ok" if shutil.which("notify-send") else "warn",
+             "notify-send disponível" if shutil.which("notify-send") else "notify-send ausente — notificações desativadas")
+        )
 
     # Layouts salvos e janelas sem comando
     try:

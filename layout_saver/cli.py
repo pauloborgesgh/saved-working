@@ -256,6 +256,8 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
 
 
 def _cmd_autostart(args: argparse.Namespace) -> int:
+    if sys.platform != "linux":
+        print("Aviso: autostart via .desktop só funciona no Linux (GNOME).", file=sys.stderr)
     if args.remove:
         if autostart.remove_autostart():
             print("Restauração automática no login removida.")
@@ -425,8 +427,13 @@ def main(argv: list[str] | None = None) -> int:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             parser.print_help()
             return 0
-        from .tui import run_tui
-
+        try:
+            from .tui import run_tui
+        except ImportError as exc:
+            print(f"Interface interativa indisponível: {exc}", file=sys.stderr)
+            if sys.platform == "win32":
+                print("No Windows instale o suporte a terminal: pip install windows-curses", file=sys.stderr)
+            return 1
         return run_tui()
 
     handlers = {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -12,7 +13,11 @@ from typing import Any
 from .apps import DesktopIndex, resolve_app_info
 from .bridge import MonitorInfo, match_monitor_for_rect
 
-DEFAULT_STORE_PATH = Path.home() / ".config/layout-saver/layouts.json"
+if sys.platform == "win32":
+    _config_base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
+    DEFAULT_STORE_PATH = _config_base / "layout-saver" / "layouts.json"
+else:
+    DEFAULT_STORE_PATH = Path.home() / ".config/layout-saver/layouts.json"
 SCHEMA_VERSION = 1
 
 
